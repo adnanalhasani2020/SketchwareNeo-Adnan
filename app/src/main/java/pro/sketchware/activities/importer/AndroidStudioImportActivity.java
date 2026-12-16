@@ -496,16 +496,17 @@ public class AndroidStudioImportActivity extends AppCompatActivity {
                 setWorking(false);
                 if (binding == null || isFinishing() || isDestroyed()) return;
                 new MaterialAlertDialogBuilder(this).setTitle(info.packageName)
-                        .setItems(new String[]{"Edit Dart source", "Create Dart file", "Create Material screen", "Compose Flutter screen", "Reopen composed screen", "Generate app navigation", "Compose Dart logic", "Edit pubspec.yaml (packages/assets)", "Prepare GitHub APK build", "Export Flutter ZIP"}, (d, choice) -> {
+                        .setItems(new String[]{"Edit Dart source", "Create Dart file", "Create Material screen", "Compose Flutter screen", "Reopen composed screen", "Generate app navigation", "Compose Dart logic", "Reopen Dart logic", "Edit pubspec.yaml (packages/assets)", "Prepare GitHub APK build", "Export Flutter ZIP"}, (d, choice) -> {
                             if (choice == 0) selectDartFile(archive);
                             else if (choice == 1) createDartFile(archive);
                             else if (choice == 2) createMaterialScreen(archive);
                             else if (choice == 3) composeFlutterScreen(archive, null, null);
                             else if (choice == 4) reopenFlutterDesign(archive);
                             else if (choice == 5) configureFlutterRoutes(archive);
-                            else if (choice == 6) composeDartLogic(archive);
-                            else if (choice == 7) editDartFile(archive, null);
-                            else if (choice == 8) prepareGitHubBuild(archive);
+                            else if (choice == 6) composeDartLogic(archive, null, null);
+                            else if (choice == 7) reopenDartLogic(archive);
+                            else if (choice == 8) editDartFile(archive, null);
+                            else if (choice == 9) prepareGitHubBuild(archive);
                             else {
                                 pendingFlutterExport = archive;
                                 flutterExportPicker.launch(info.packageName + ".zip");
@@ -515,19 +516,45 @@ public class AndroidStudioImportActivity extends AppCompatActivity {
         });
     }
 
-    private void composeDartLogic(File archive) {
+    private void reopenDartLogic(File archive) {
+        runWorking("Finding Dart files…", () -> {
+            FlutterWorkspace.Report report = FlutterWorkspace.inspect(archive);
+            if (report == null) throw new java.io.IOException("Invalid Flutter workspace.");
+            String[] paths = report.dartFiles.toArray(new String[0]);
+            main.post(() -> {
+                setWorking(false);
+                if (binding == null || isFinishing() || isDestroyed()) return;
+                new MaterialAlertDialogBuilder(this).setTitle("Select saved logic")
+                        .setItems(paths, (d, index) -> runWorking("Reading saved blocks…", () -> {
+                            DartLogic.Program program = DartLogic.read(archive, paths[index]);
+                            main.post(() -> {
+                                setWorking(false);
+                                if (binding == null || isFinishing() || isDestroyed()) return;
+                                composeDartLogic(archive, paths[index], program);
+                            });
+                        })).setNegativeButton("Close", null).show();
+            });
+        });
+    }
+
+    private void composeDartLogic(File archive, String existingPath, DartLogic.Program original) {
         android.widget.LinearLayout fields = new android.widget.LinearLayout(this);
         fields.setOrientation(android.widget.LinearLayout.VERTICAL);
         int pad = (int) (16 * getResources().getDisplayMetrics().density);
         fields.setPadding(pad, 0, pad, 0);
-        android.widget.EditText path = screenField(fields, "New Dart file", "lib/logic/calculate.dart");
-        android.widget.EditText name = screenField(fields, "Function name", "calculate");
-        android.widget.EditText result = screenField(fields, "Return variable or number", "total");
+        android.widget.EditText path = screenField(fields, "Dart file", existingPath == null ? "lib/logic/calculate.dart" : existingPath);
+        path.setEnabled(existingPath == null);
+        android.widget.EditText name = screenField(fields, "Function name", original == null ? "calculate" : original.name);
+        name.setEnabled(original == null);
+        android.widget.EditText result = screenField(fields, "Return variable or number", original == null ? "total" : original.result);
         java.util.List<DartLogic.Block> blocks = new java.util.ArrayList<>();
-        blocks.add(new DartLogic.Block(DartLogic.Kind.PARAMETER, "price", ""));
-        blocks.add(new DartLogic.Block(DartLogic.Kind.PARAMETER, "quantity", ""));
-        blocks.add(new DartLogic.Block(DartLogic.Kind.VARIABLE, "total", "price"));
-        blocks.add(new DartLogic.Block(DartLogic.Kind.MULTIPLY, "total", "quantity"));
+        if (original != null) blocks.addAll(original.blocks);
+        else {
+            blocks.add(new DartLogic.Block(DartLogic.Kind.PARAMETER, "price", ""));
+            blocks.add(new DartLogic.Block(DartLogic.Kind.PARAMETER, "quantity", ""));
+            blocks.add(new DartLogic.Block(DartLogic.Kind.VARIABLE, "total", "price"));
+            blocks.add(new DartLogic.Block(DartLogic.Kind.MULTIPLY, "total", "quantity"));
+        }
         android.widget.LinearLayout rows = new android.widget.LinearLayout(this);
         rows.setOrientation(android.widget.LinearLayout.VERTICAL);
         fields.addView(rows);
@@ -552,25 +579,27 @@ public class AndroidStudioImportActivity extends AppCompatActivity {
                 .setView(scroll).setNegativeButton("Cancel", null).setPositiveButton("Generate", null).create();
         dialog.setOnShowListener(ignored -> dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener(v -> {
             String relative = path.getText().toString().trim();
-            if (!relative.matches("lib/(?:[a-z][a-z0-9_]*/)*[a-z][a-z0-9_]*\\.dart")) {
+            if (existingPath == null && !relative.matches("lib/(?:[a-z][a-z0-9_]*/)*[a-z][a-z0-9_]*\\.dart")) {
                 path.setError("Use a new path under lib/.");
                 return;
             }
-            String source;
+            DartLogic.Program program;
             try {
-                source = DartLogic.generate(name.getText().toString().trim(), result.getText().toString(), blocks);
+                program = new DartLogic.Program(name.getText().toString().trim(), result.getText().toString(), blocks);
+                DartLogic.source(program);
             } catch (java.io.IOException e) {
                 android.widget.Toast.makeText(this, e.getMessage(), android.widget.Toast.LENGTH_LONG).show();
                 return;
             }
             dialog.dismiss();
             runWorking("Generating Dart function…", () -> {
-                FlutterWorkspace.createDart(archive, relative, source);
+                if (original == null) DartLogic.create(archive, relative, program);
+                else DartLogic.save(archive, existingPath, original, program);
                 FlutterWorkspace.Report info = FlutterWorkspace.inspect(archive);
                 main.post(() -> {
                     setWorking(false);
                     if (binding == null || isFinishing() || isDestroyed()) return;
-                    editDartFile(archive, info.root + relative);
+                    editDartFile(archive, existingPath == null ? info.root + relative : existingPath);
                 });
             });
         }));
@@ -586,7 +615,8 @@ public class AndroidStudioImportActivity extends AppCompatActivity {
         android.widget.Spinner type = new android.widget.Spinner(this);
         DartLogic.Kind[] kinds = DartLogic.Kind.values();
         String[] labels = {"Parameter", "Declare variable", "Set variable", "Add", "Subtract", "Multiply",
-                "If greater", "If equal", "Else", "Repeat", "End"};
+                "If greater", "If equal", "Else", "Repeat", "End", "Divide", "Remainder",
+                "If less", "If not equal", "If at least", "If at most"};
         android.widget.ArrayAdapter<String> adapter = new android.widget.ArrayAdapter<>(this,
                 android.R.layout.simple_spinner_item, labels);
         adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
@@ -604,7 +634,7 @@ public class AndroidStudioImportActivity extends AppCompatActivity {
                 target.setEnabled(kind != DartLogic.Kind.REPEAT && kind != DartLogic.Kind.ELSE && kind != DartLogic.Kind.END);
                 value.setEnabled(kind != DartLogic.Kind.PARAMETER && kind != DartLogic.Kind.ELSE && kind != DartLogic.Kind.END);
                 help.setText(kind == DartLogic.Kind.REPEAT ? "Repeat: whole number 0–1000 in Value."
-                        : kind == DartLogic.Kind.IF_GREATER || kind == DartLogic.Kind.IF_EQUAL ? "Compare two numbers or declared variables."
+                        : DartLogic.isCondition(kind) ? "Compare two numbers or declared variables."
                         : kind == DartLogic.Kind.PARAMETER ? "Declare numeric arguments before all other blocks."
                         : kind == DartLogic.Kind.ELSE || kind == DartLogic.Kind.END ? "No operands needed."
                         : "Use a declared variable name and a number or variable as the value.");
@@ -635,7 +665,7 @@ public class AndroidStudioImportActivity extends AppCompatActivity {
             label.setText(block.kind.name() + " " + block.target + " " + block.value);
             label.setMaxLines(3);
             row.addView(label, new android.widget.LinearLayout.LayoutParams(0, -2, 1));
-            if (block.kind == DartLogic.Kind.IF_GREATER || block.kind == DartLogic.Kind.IF_EQUAL
+            if (DartLogic.isCondition(block.kind)
                     || block.kind == DartLogic.Kind.REPEAT || block.kind == DartLogic.Kind.ELSE) depth++;
             label.setOnClickListener(v -> editDartBlock(block, updated -> {
                 blocks.set(index, updated);
