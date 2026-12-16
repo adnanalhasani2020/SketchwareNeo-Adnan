@@ -47,6 +47,7 @@ import java.util.zip.ZipOutputStream;
 
 import mod.sketchlibx.importer.ASProjectImporter;
 import mod.sketchlibx.flutter.FlutterWorkspace;
+import mod.sketchlibx.flutter.FlutterDesignPreview;
 import mod.sketchlibx.flutter.DartLogic;
 import mod.sketchlibx.importer.AndroidStudioProjectInspector;
 import mod.sketchlibx.importer.ImportLogger;
@@ -863,6 +864,25 @@ public class AndroidStudioImportActivity extends AppCompatActivity {
         add.setText("Add widget");
         fields.addView(add);
         Runnable refresh = () -> refreshComposerRows(rows, elements);
+        android.widget.Button preview = new android.widget.Button(this);
+        preview.setText("Preview layout (offline)");
+        fields.addView(preview);
+        preview.setOnClickListener(v -> {
+            try {
+                FlutterWorkspace.ScreenDesign design = new FlutterWorkspace.ScreenDesign(
+                        className.getText().toString().trim(), title.getText().toString(),
+                        background.getText().toString(), Integer.parseInt(padding.getText().toString().trim()),
+                        Integer.parseInt(spacing.getText().toString().trim()),
+                        new java.util.ArrayList<>(elements), interactive.isChecked());
+                android.view.View content = FlutterDesignPreview.create(this, design);
+                new MaterialAlertDialogBuilder(this).setTitle("Flutter layout preview")
+                        .setView(content).setPositiveButton("Close", null).show();
+            } catch (NumberFormatException e) {
+                android.widget.Toast.makeText(this, "Enter valid padding and spacing numbers.", android.widget.Toast.LENGTH_LONG).show();
+            } catch (java.io.IOException e) {
+                android.widget.Toast.makeText(this, e.getMessage(), android.widget.Toast.LENGTH_LONG).show();
+            }
+        });
         add.setOnClickListener(v -> {
             if (elements.size() >= 100) {
                 android.widget.Toast.makeText(this, "Maximum 100 widgets", android.widget.Toast.LENGTH_SHORT).show();
