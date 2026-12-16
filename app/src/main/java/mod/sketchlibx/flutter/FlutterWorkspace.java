@@ -368,7 +368,13 @@ public final class FlutterWorkspace {
         if (relativePath == null || !relativePath.matches("lib/[a-z][a-z0-9_]*\\.dart")
                 || relativePath.equals("lib/main.dart"))
             throw new IOException("Choose a new entry file directly under lib/, not main.dart.");
-        Map<String, ScreenDesign> available = findRouteScreens(archive);
+        createDart(archive, relativePath, routeEntrySource(findRouteScreens(archive), routes, homeRoute));
+    }
+
+    /** Shared route generator for archive and persistent Git projects. */
+    public static String routeEntrySource(Map<String, ScreenDesign> available,
+                    Map<String, String> routes, String homeRoute) throws IOException {
+        if (available == null) throw new IOException("No available screens.");
         if (routes == null || routes.isEmpty() || routes.size() > 100 || !routes.containsKey(homeRoute))
             throw new IOException("Select 1–100 screens and a home route.");
         Set<String> usedFiles = new HashSet<>();
@@ -376,8 +382,10 @@ public final class FlutterWorkspace {
             String route = entry.getKey(), file = entry.getValue();
             if (route == null || !route.matches("/[A-Za-z0-9_-]{1,127}"))
                 throw new IOException("Use a simple route such as /settings (slash, letters, numbers, _ or -).");
-            if (!available.containsKey(file) || !usedFiles.add(file))
+            if (file == null || !file.matches("lib/(?:[a-z][a-z0-9_]*/)*[a-z][a-z0-9_]*\\.dart")
+                    || !available.containsKey(file) || available.get(file) == null || !usedFiles.add(file))
                 throw new IOException("Select an unchanged generated screen once per route.");
+            designSource(available.get(file));
             for (ScreenElement e : available.get(file).elements)
                 if (e.action == ButtonAction.NAVIGATE && !"/".equals(e.actionArgument)
                         && !routes.containsKey(e.actionArgument))
@@ -406,7 +414,7 @@ public final class FlutterWorkspace {
                 .append(aliases.get(file)).append(".").append(available.get(file).className).append("(),\n");
         }
         dart.append("      },\n    );\n  }\n}\n");
-        createDart(archive, relativePath, dart.toString());
+        return dart.toString();
     }
 
     /** Generate an ordered, scrollable screen. Button actions are supplied by the caller. */
