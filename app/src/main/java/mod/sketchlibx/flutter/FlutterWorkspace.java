@@ -187,6 +187,68 @@ public final class FlutterWorkspace {
         return dart.toString();
     }
 
+    public enum WidgetKind { TEXT, BUTTON, INPUT, DIVIDER, SPACER, CARD }
+    public static final class ScreenElement {
+        public final WidgetKind kind;
+        public final String label;
+        public ScreenElement(WidgetKind kind, String label) {
+            this.kind = Objects.requireNonNull(kind);
+            this.label = label == null ? "" : label;
+        }
+    }
+
+    /** Generate an ordered, scrollable screen. Button actions are supplied by the caller. */
+    public static String composeScreenSource(String className, String title, List<ScreenElement> elements) throws IOException {
+        materialScreenSource(className, title, "", ""); // reuse identifier validation
+        if (Arrays.asList("TextField", "InputDecoration", "Divider", "Card", "ListView",
+                "CrossAxisAlignment", "SafeArea").contains(className))
+            throw new IOException("Choose a different screen class name.");
+        if (elements == null || elements.isEmpty() || elements.size() > 100)
+            throw new IOException("Add between 1 and 100 widgets.");
+        StringBuilder dart = new StringBuilder("import 'package:flutter/material.dart';\n\n");
+        dart.append("class ").append(className).append(" extends StatelessWidget {\n");
+        boolean buttons = elements.stream().anyMatch(e -> e.kind == WidgetKind.BUTTON);
+        dart.append("  const ").append(className).append("({super.key");
+        if (buttons) dart.append(", this.onAction");
+        dart.append("});\n");
+        if (buttons) dart.append("  final void Function(int index)? onAction;\n");
+        dart.append("\n  @override\n  Widget build(BuildContext context) {\n");
+        dart.append("    return Scaffold(\n      appBar: AppBar(title: Text(").append(dartString(title)).append(")),\n");
+        dart.append("      body: SafeArea(\n        child: ListView(\n          padding: const EdgeInsets.all(16),\n          children: [\n");
+        for (int i = 0; i < elements.size(); i++) {
+            ScreenElement e = elements.get(i);
+            if (e.label.length() > 8192) throw new IOException("Widget text is too long.");
+            dart.append("            ");
+            switch (e.kind) {
+                case TEXT:
+                    dart.append("Text(").append(dartString(e.label)).append(")");
+                    break;
+                case BUTTON:
+                    dart.append("FilledButton(onPressed: onAction == null ? null : () => onAction!(")
+                        .append(i).append("), child: Text(").append(dartString(e.label)).append("))");
+                    break;
+                case INPUT:
+                    dart.append("TextField(decoration: InputDecoration(labelText: ")
+                        .append(dartString(e.label)).append(", border: OutlineInputBorder()))");
+                    break;
+                case DIVIDER: dart.append("const Divider()"); break;
+                case SPACER: dart.append("const SizedBox(height: 24)"); break;
+                case CARD:
+                    dart.append("Card(child: Padding(padding: const EdgeInsets.all(16), child: Text(")
+                        .append(dartString(e.label)).append(")))");
+                    break;
+            }
+            dart.append(",\n            const SizedBox(height: 12),\n");
+        }
+        dart.append("          ],\n        ),\n      ),\n    );\n  }\n}\n");
+        return dart.toString();
+    }
+
+    public static void createComposedScreen(File archive, String path, String className,
+                                            String title, List<ScreenElement> elements) throws IOException {
+        createDart(archive, path, composeScreenSource(className, title, elements));
+    }
+
     /** Escape literals rather than allowing user text to inject Dart interpolation/code. */
     private static String dartString(String value) {
         if (value == null) value = "";
