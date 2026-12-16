@@ -8,7 +8,7 @@ import java.util.regex.Pattern;
 /** Small typed Dart logic generator. No arbitrary source fragments are accepted. */
 public final class DartLogic {
     private DartLogic() {}
-    public enum Kind { PARAMETER, VARIABLE, SET, ADD, SUBTRACT, MULTIPLY, IF_GREATER, IF_EQUAL, ELSE, REPEAT, END, DIVIDE, MODULO, IF_LESS, IF_NOT_EQUAL, IF_AT_LEAST, IF_AT_MOST }
+    public enum Kind { PARAMETER, VARIABLE, SET, ADD, SUBTRACT, MULTIPLY, IF_GREATER, IF_EQUAL, ELSE, REPEAT, END, DIVIDE, MODULO, IF_LESS, IF_NOT_EQUAL, IF_AT_LEAST, IF_AT_MOST, TEXT_PARAMETER, BOOL_PARAMETER, TEXT_VARIABLE, BOOL_VARIABLE, CONCAT, BOOL_AND, BOOL_OR, BOOL_NOT, IF_TRUE }
     public static final class Block {
         public final Kind kind;
         public final String target, value;
@@ -28,6 +28,7 @@ public final class DartLogic {
         }
     }
     private static final String HEADER = "// sketchware-dart-logic-v1: ";
+    private static final String HEADER_V2 = "// sketchware-dart-logic-v2: ";
     private static final int MAX_FILE = 1024 * 1024;
     public static String source(Program program) throws IOException {
         String generated = generate(program.name, program.result, program.blocks);
@@ -42,18 +43,19 @@ public final class DartLogic {
                 out.writeUTF(b.value);
             }
         }
-        String source = HEADER + Base64.getEncoder().encodeToString(buffer.toByteArray()) + "\n" + generated;
+        String source = (program.blocks.stream().anyMatch(b -> b.kind.ordinal() >= Kind.TEXT_PARAMETER.ordinal()) ? HEADER_V2 : HEADER) + Base64.getEncoder().encodeToString(buffer.toByteArray()) + "\n" + generated;
         if (source.getBytes(StandardCharsets.UTF_8).length > MAX_FILE) throw new IOException("Logic file exceeds 1 MB.");
         return source;
     }
     public static Program parse(String source) throws IOException {
-        if (source == null || source.length() > MAX_FILE || !source.startsWith(HEADER))
+        String header = source != null && source.startsWith(HEADER_V2) ? HEADER_V2 : HEADER;
+        if (source == null || source.length() > MAX_FILE || !source.startsWith(header))
             throw new IOException("This is not an editable Sketchware logic file.");
         int end = source.indexOf('\n');
         if (end < 0) throw new IOException("Invalid logic metadata.");
         Program program;
         try (DataInputStream in = new DataInputStream(new ByteArrayInputStream(
-                Base64.getDecoder().decode(source.substring(HEADER.length(), end))))) {
+                Base64.getDecoder().decode(source.substring(header.length(), end))))) {
             String name = in.readUTF(), result = in.readUTF();
             int count = in.readInt();
             if (count < 1 || count > 100) throw new IOException("Invalid block count.");
@@ -96,14 +98,49 @@ public final class DartLogic {
         if (name == null || !IDENTIFIER.matcher(name).matches() || RESERVED.contains(name))
             throw new IOException("Use a non-reserved lowerCamelCase identifier: " + name);
     }
-    private static String operand(String value, Set<String> variables) throws IOException {
-        if (NUMBER.matcher(value).matches()) return value;
-        if (variables.contains(value)) return value;
-        throw new IOException("Use a number or a declared variable: " + value);
+    private enum Type {
+        NUMBER("num"), TEXT("String"), BOOL("bool");
+        final String dart;
+        Type(String dart) { this.dart = dart; }
+    }
+    private static Type typeOf(String value, Map<String, Type> variables) throws IOException {
+        if (NUMBER.matcher(value).matches()) return Type.NUMBER;
+        if ("true".equals(value) || "false".equals(value)) return Type.BOOL;
+        if (value.length() >= 2 && value.startsWith("'") && value.endsWith("'")) return Type.TEXT;
+        Type type = variables.get(value);
+        if (type != null) return type;
+        throw new IOException("Use a literal or a declared variable: " + value);
+    }
+    private static String operand(String value, Map<String, Type> variables, Type expected) throws IOException {
+        Type type = typeOf(value, variables);
+        if (expected != null && type != expected)
+            throw new IOException("Expected " + expected.dart + " operand: " + value);
+        if (type == Type.TEXT && value.startsWith("'")) {
+            String text = value.substring(1, value.length() - 1);
+            if (text.length() > 8192) throw new IOException("Text literal exceeds 8192 characters.");
+            StringBuilder escaped = new StringBuilder("'");
+            for (int i = 0; i < text.length(); i++) {
+                char ch = text.charAt(i);
+                switch (ch) {
+                    case '\\': escaped.append("\\\\"); break;
+                    case '\'': escaped.append("\\'"); break;
+                    case 36: escaped.append("\\$"); break;
+                    case '\n': escaped.append("\\n"); break;
+                    case '\r': escaped.append("\\r"); break;
+                    case '\t': escaped.append("\\t"); break;
+                    default:
+                        if (ch < 32 || ch == 127 || ch == 0x2028 || ch == 0x2029)
+                            escaped.append(String.format(Locale.ROOT, "\\u%04x", (int) ch));
+                        else escaped.append(ch);
+                }
+            }
+            return escaped.append("'").toString();
+        }
+        return value;
     }
     public static boolean isCondition(Kind kind) {
         return kind == Kind.IF_GREATER || kind == Kind.IF_EQUAL || kind == Kind.IF_LESS
-                || kind == Kind.IF_NOT_EQUAL || kind == Kind.IF_AT_LEAST || kind == Kind.IF_AT_MOST;
+                || kind == Kind.IF_NOT_EQUAL || kind == Kind.IF_AT_LEAST || kind == Kind.IF_AT_MOST || kind == Kind.IF_TRUE;
     }
     private static final class Frame {
         final Kind kind;
@@ -119,7 +156,7 @@ public final class DartLogic {
         identifier(functionName);
         if (blocks == null || blocks.isEmpty() || blocks.size() > 100)
             throw new IOException("Add 1–100 logic blocks.");
-        Set<String> variables = new LinkedHashSet<>();
+        Map<String, Type> variables = new LinkedHashMap<>();
         List<String> parameters = new ArrayList<>();
         StringBuilder body = new StringBuilder();
         Deque<Frame> frames = new ArrayDeque<>();
@@ -129,35 +166,59 @@ public final class DartLogic {
             Block b = blocks.get(i);
             int depth = frames.size() + 1;
             switch (b.kind) {
-                case PARAMETER:
+                case PARAMETER: case TEXT_PARAMETER: case BOOL_PARAMETER:
                     if (parametersClosed || !b.value.isEmpty()) throw new IOException("Parameters must come first and have no value.");
                     identifier(b.target);
-                    if (b.target.equals(functionName) || !variables.add(b.target)) throw new IOException("Duplicate variable: " + b.target);
-                    parameters.add("num " + b.target);
+                    Type parameterType = b.kind == Kind.TEXT_PARAMETER ? Type.TEXT : b.kind == Kind.BOOL_PARAMETER ? Type.BOOL : Type.NUMBER;
+                    if (b.target.equals(functionName) || variables.putIfAbsent(b.target, parameterType) != null)
+                        throw new IOException("Duplicate variable: " + b.target);
+                    parameters.add(parameterType.dart + " " + b.target);
                     break;
-                case VARIABLE:
+                case VARIABLE: case TEXT_VARIABLE: case BOOL_VARIABLE:
                     parametersClosed = true;
                     if (!frames.isEmpty()) throw new IOException("Declare variables outside conditions and loops.");
                     identifier(b.target);
-                    if (b.target.equals(functionName) || variables.contains(b.target)) throw new IOException("Duplicate variable: " + b.target);
-                    String initial = operand(b.value, variables);
-                    variables.add(b.target);
-                    line(body, depth, "num " + b.target + " = " + initial + ";");
+                    if (b.target.equals(functionName) || variables.containsKey(b.target)) throw new IOException("Duplicate variable: " + b.target);
+                    Type variableType = b.kind == Kind.TEXT_VARIABLE ? Type.TEXT : b.kind == Kind.BOOL_VARIABLE ? Type.BOOL : Type.NUMBER;
+                    String initial = operand(b.value, variables, variableType);
+                    variables.put(b.target, variableType);
+                    line(body, depth, variableType.dart + " " + b.target + " = " + initial + ";");
                     break;
                 case SET: case ADD: case SUBTRACT: case MULTIPLY: case DIVIDE: case MODULO:
                     parametersClosed = true;
-                    if (!variables.contains(b.target)) throw new IOException("Undeclared variable: " + b.target);
+                    if (!variables.containsKey(b.target)) throw new IOException("Undeclared variable: " + b.target);
                     String op = b.kind == Kind.SET ? "=" : b.kind == Kind.ADD ? "+=" :
                             b.kind == Kind.SUBTRACT ? "-=" : b.kind == Kind.MULTIPLY ? "*=" :
                             b.kind == Kind.DIVIDE ? "/=" : "%=";
-                    String right = operand(b.value, variables);
+                    Type targetType = variables.get(b.target);
+                    if (b.kind != Kind.SET && targetType != Type.NUMBER) throw new IOException("Arithmetic requires a numeric variable.");
+                    String right = operand(b.value, variables, targetType);
                     if (b.kind == Kind.DIVIDE || b.kind == Kind.MODULO) {
                         if (NUMBER.matcher(right).matches() && Double.parseDouble(right) == 0)
                             throw new IOException("Division or remainder by zero is not allowed.");
-                        if (variables.contains(right))
+                        if (variables.containsKey(right))
                             line(body, depth, "if (" + right + " == 0) { throw ArgumentError('Zero divisor'); }");
                     }
                     line(body, depth, b.target + " " + op + " " + right + ";");
+                    break;
+                case CONCAT: case BOOL_AND: case BOOL_OR: case BOOL_NOT:
+                    parametersClosed = true;
+                    Type required = b.kind == Kind.CONCAT ? Type.TEXT : Type.BOOL;
+                    if (variables.get(b.target) != required) throw new IOException("Expected " + required.dart + " variable.");
+                    if (b.kind == Kind.BOOL_NOT) {
+                        if (!b.value.isEmpty()) throw new IOException("Not only takes a target variable.");
+                        line(body, depth, b.target + " = !" + b.target + ";");
+                    } else {
+                        String rhs = operand(b.value, variables, required);
+                        String operator = b.kind == Kind.CONCAT ? " + " : b.kind == Kind.BOOL_AND ? " && " : " || ";
+                        line(body, depth, b.target + " = " + b.target + operator + rhs + ";");
+                    }
+                    break;
+                case IF_TRUE:
+                    parametersClosed = true;
+                    if (frames.size() >= 6 || !b.value.isEmpty()) throw new IOException("If true takes one boolean operand.");
+                    line(body, depth, "if (" + operand(b.target, variables, Type.BOOL) + ") {");
+                    frames.push(new Frame(b.kind, 1));
                     break;
                 case IF_GREATER: case IF_EQUAL: case IF_LESS: case IF_NOT_EQUAL: case IF_AT_LEAST: case IF_AT_MOST:
                     parametersClosed = true;
@@ -165,8 +226,9 @@ public final class DartLogic {
                     String comparison = b.kind == Kind.IF_GREATER ? " > " : b.kind == Kind.IF_EQUAL ? " == " :
                             b.kind == Kind.IF_LESS ? " < " : b.kind == Kind.IF_NOT_EQUAL ? " != " :
                             b.kind == Kind.IF_AT_LEAST ? " >= " : " <= ";
-                    line(body, depth, "if (" + operand(b.target, variables)
-                            + comparison + operand(b.value, variables) + ") {");
+                    Type compareType = b.kind == Kind.IF_EQUAL || b.kind == Kind.IF_NOT_EQUAL ? typeOf(b.target, variables) : Type.NUMBER;
+                    line(body, depth, "if (" + operand(b.target, variables, compareType)
+                            + comparison + operand(b.value, variables, compareType) + ") {");
                     frames.push(new Frame(b.kind, 1));
                     break;
                 case ELSE:
@@ -197,7 +259,9 @@ public final class DartLogic {
         }
         if (!frames.isEmpty()) throw new IOException("Close every condition and loop with End.");
         if (variables.isEmpty()) throw new IOException("Declare at least one parameter or variable.");
-        line(body, 1, "return " + operand(result == null ? "" : result.trim(), variables) + ";");
-        return "num " + functionName + "(" + String.join(", ", parameters) + ") {\n" + body + "}\n";
+        String returnValue = result == null ? "" : result.trim();
+        Type returnType = typeOf(returnValue, variables);
+        line(body, 1, "return " + operand(returnValue, variables, returnType) + ";");
+        return returnType.dart + " " + functionName + "(" + String.join(", ", parameters) + ") {\n" + body + "}\n";
     }
 }
