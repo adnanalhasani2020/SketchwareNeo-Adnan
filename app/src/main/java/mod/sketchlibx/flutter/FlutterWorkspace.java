@@ -197,8 +197,87 @@ public final class FlutterWorkspace {
         }
     }
 
+    public static final class ScreenDesign {
+        public final String className, title, background;
+        public final int padding, spacing;
+        public final List<ScreenElement> elements;
+        public ScreenDesign(String className, String title, String background, int padding, int spacing,
+                            List<ScreenElement> elements) {
+            this.className = className;
+            this.title = title == null ? "" : title;
+            this.background = background == null ? "" : background.trim().toUpperCase(Locale.ROOT);
+            this.padding = padding;
+            this.spacing = spacing;
+            this.elements = Collections.unmodifiableList(new ArrayList<>(elements));
+        }
+    }
+
+    private static final String DESIGN_HEADER = "// sketchware-flutter-design-v1: ";
+    public static String designSource(ScreenDesign design) throws IOException {
+        if (design.padding < 0 || design.padding > 64 || design.spacing < 0 || design.spacing > 64)
+            throw new IOException("Padding and spacing must be 0–64.");
+        if (!design.background.isEmpty() && !design.background.matches("#[0-9A-F]{6}"))
+            throw new IOException("Use a background color such as #FFFFFF, or leave blank.");
+        if (design.title.length() > 8192) throw new IOException("Title is too long.");
+        if (Arrays.asList("Color", "Colors").contains(design.className)) throw new IOException("Choose a different screen class name.");
+        String source = composeScreenSource(design.className, design.title, design.elements, design.padding, design.spacing, design.background);
+        ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+        try (DataOutputStream out = new DataOutputStream(buffer)) {
+            out.writeUTF(design.className);
+            out.writeUTF(design.title);
+            out.writeUTF(design.background);
+            out.writeInt(design.padding);
+            out.writeInt(design.spacing);
+            out.writeInt(design.elements.size());
+            for (ScreenElement e : design.elements) {
+                out.writeUTF(e.kind.name());
+                out.writeUTF(e.label);
+            }
+        }
+        return DESIGN_HEADER + Base64.getEncoder().encodeToString(buffer.toByteArray()) + "\n" + source;
+    }
+    /** Only regenerate unchanged files produced by this version of the designer. */
+    public static ScreenDesign parseDesign(String source) throws IOException {
+        if (!source.startsWith(DESIGN_HEADER)) throw new IOException("This Dart file has no editable Sketchware design.");
+        if (source.length() > MAX_TEXT) throw new IOException("Design file too large.");
+        int newline = source.indexOf('\n');
+        if (newline < 0) throw new IOException("Invalid design header.");
+        ScreenDesign design;
+        try (DataInputStream in = new DataInputStream(new ByteArrayInputStream(
+                Base64.getDecoder().decode(source.substring(DESIGN_HEADER.length(), newline))))) {
+            String name = in.readUTF(), title = in.readUTF(), background = in.readUTF();
+            int padding = in.readInt(), spacing = in.readInt(), count = in.readInt();
+            if (count < 1 || count > 100) throw new IOException("Invalid widget count.");
+            List<ScreenElement> elements = new ArrayList<>();
+            for (int i = 0; i < count; i++)
+                elements.add(new ScreenElement(WidgetKind.valueOf(in.readUTF()), in.readUTF()));
+            if (in.read() != -1) throw new IOException("Unexpected design data.");
+            design = new ScreenDesign(name, title, background, padding, spacing, elements);
+        } catch (IllegalArgumentException e) {
+            throw new IOException("Invalid design metadata.", e);
+        }
+        if (!designSource(design).equals(source))
+            throw new IOException("Dart code has been modified outside the designer. Open it as source to avoid losing edits.");
+        return design;
+    }
+    public static ScreenDesign readDesign(File archive, String path) throws IOException {
+        return parseDesign(readDart(archive, path));
+    }
+    public static synchronized void saveDesign(File archive, String path, ScreenDesign original, ScreenDesign changed) throws IOException {
+        if (!readDart(archive, path).equals(designSource(original)))
+            throw new IOException("The file changed since opening. Reopen it before saving.");
+        writeDart(archive, path, designSource(changed));
+    }
+    public static void createDesign(File archive, String path, ScreenDesign design) throws IOException {
+        createDart(archive, path, designSource(design));
+    }
+
     /** Generate an ordered, scrollable screen. Button actions are supplied by the caller. */
     public static String composeScreenSource(String className, String title, List<ScreenElement> elements) throws IOException {
+        return composeScreenSource(className, title, elements, 16, 12, "");
+    }
+    private static String composeScreenSource(String className, String title, List<ScreenElement> elements,
+                                              int padding, int spacing, String background) throws IOException {
         materialScreenSource(className, title, "", ""); // reuse identifier validation
         if (Arrays.asList("TextField", "InputDecoration", "Divider", "Card", "ListView",
                 "CrossAxisAlignment", "SafeArea", "OutlineInputBorder").contains(className))
@@ -214,7 +293,9 @@ public final class FlutterWorkspace {
         if (buttons) dart.append("  final void Function(int index)? onAction;\n");
         dart.append("\n  @override\n  Widget build(BuildContext context) {\n");
         dart.append("    return Scaffold(\n      appBar: AppBar(title: Text(").append(dartString(title)).append(")),\n");
-        dart.append("      body: SafeArea(\n        child: ListView(\n          padding: const EdgeInsets.all(16),\n          children: [\n");
+        if (!background.isEmpty()) dart.append("      backgroundColor: const Color(0xFF").append(background.substring(1)).append("),\n");
+        dart.append("      body: SafeArea(\n        child: ListView(\n          padding: const EdgeInsets.all(")
+                .append(padding).append("),\n          children: [\n");
         for (int i = 0; i < elements.size(); i++) {
             ScreenElement e = elements.get(i);
             if (e.label.length() > 8192) throw new IOException("Widget text is too long.");
@@ -238,7 +319,7 @@ public final class FlutterWorkspace {
                         .append(dartString(e.label)).append(")))");
                     break;
             }
-            dart.append(",\n            const SizedBox(height: 12),\n");
+            dart.append(",\n            const SizedBox(height: ").append(spacing).append("),\n");
         }
         dart.append("          ],\n        ),\n      ),\n    );\n  }\n}\n");
         return dart.toString();
@@ -246,7 +327,7 @@ public final class FlutterWorkspace {
 
     public static void createComposedScreen(File archive, String path, String className,
                                             String title, List<ScreenElement> elements) throws IOException {
-        createDart(archive, path, composeScreenSource(className, title, elements));
+        createDesign(archive, path, new ScreenDesign(className, title, "", 16, 12, elements));
     }
 
     /** Escape literals rather than allowing user text to inject Dart interpolation/code. */
