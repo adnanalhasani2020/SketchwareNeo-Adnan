@@ -692,6 +692,8 @@ public final class FlutterWorkspace {
         rewriteText(archive, report.root + ".github/workflows/sketchware-flutter-build.yml",
                 GITHUB_BUILD_WORKFLOW, true);
     }
+    public static String githubBuildWorkflowSource() { return GITHUB_BUILD_WORKFLOW; }
+
     private static final String GITHUB_BUILD_WORKFLOW = """
             name: Sketchware Flutter debug APK
             on:
