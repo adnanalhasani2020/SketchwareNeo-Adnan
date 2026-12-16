@@ -189,21 +189,31 @@ public final class FlutterWorkspace {
 
     public enum WidgetKind { TEXT, BUTTON, INPUT, DIVIDER, SPACER, CARD, ROW_START, COLUMN_START, GROUP_END, ICON, SWITCH, CHECKBOX }
     public enum ElementAlignment { STRETCH, START, CENTER, END }
+    public enum ButtonAction { CALLBACK, MESSAGE, RESET, NAVIGATE }
     public static final class ScreenElement {
         public final WidgetKind kind;
         public final String label, color;
         public final int fontSize;
         public final ElementAlignment alignment;
+        public final ButtonAction action;
+        public final String actionArgument;
         public ScreenElement(WidgetKind kind, String label) {
             this(kind, label, "", 0, ElementAlignment.STRETCH);
         }
         public ScreenElement(WidgetKind kind, String label, String color, int fontSize, ElementAlignment alignment) {
+            this(kind, label, color, fontSize, alignment, ButtonAction.CALLBACK, "");
+        }
+        public ScreenElement(WidgetKind kind, String label, String color, int fontSize, ElementAlignment alignment,
+                             ButtonAction action, String actionArgument) {
+            this.action = Objects.requireNonNull(action);
+            this.actionArgument = actionArgument == null ? "" : actionArgument;
             this.kind = Objects.requireNonNull(kind);
             this.label = label == null ? "" : label;
             this.color = color == null ? "" : color.trim().toUpperCase(Locale.ROOT);
             this.fontSize = fontSize;
             this.alignment = Objects.requireNonNull(alignment);
         }
+        public boolean hasAction() { return action != ButtonAction.CALLBACK || !actionArgument.isEmpty(); }
         public boolean isStyled() {
             return !color.isEmpty() || fontSize != 0 || alignment != ElementAlignment.STRETCH;
         }
@@ -234,6 +244,7 @@ public final class FlutterWorkspace {
     private static final String DESIGN_HEADER_V2 = "// sketchware-flutter-design-v2: ";
     private static final String DESIGN_HEADER_V3 = "// sketchware-flutter-design-v3: ";
     private static final String DESIGN_HEADER_V4 = "// sketchware-flutter-design-v4: ";
+    private static final String DESIGN_HEADER_V5 = "// sketchware-flutter-design-v5: ";
     public static String designSource(ScreenDesign design) throws IOException {
         if (design.padding < 0 || design.padding > 64 || design.spacing < 0 || design.spacing > 64)
             throw new IOException("Padding and spacing must be 0–64.");
@@ -243,6 +254,7 @@ public final class FlutterWorkspace {
         if (Arrays.asList("Color", "Colors").contains(design.className)) throw new IOException("Choose a different screen class name.");
         String source = composeScreenSource(design.className, design.title, design.elements, design.padding, design.spacing, design.background, design.interactive);
         boolean nested = design.elements.stream().anyMatch(e -> e.kind.ordinal() >= WidgetKind.ROW_START.ordinal());
+        boolean actions = design.elements.stream().anyMatch(ScreenElement::hasAction);
         boolean styled = design.interactive || nested || design.elements.stream().anyMatch(ScreenElement::isStyled);
         ByteArrayOutputStream buffer = new ByteArrayOutputStream();
         try (DataOutputStream out = new DataOutputStream(buffer)) {
@@ -260,16 +272,21 @@ public final class FlutterWorkspace {
                     out.writeInt(e.fontSize);
                     out.writeUTF(e.alignment.name());
                 }
+                if (actions) {
+                    out.writeUTF(e.action.name());
+                    out.writeUTF(e.actionArgument);
+                }
             }
         }
-        return (design.interactive ? DESIGN_HEADER_V4 : nested ? DESIGN_HEADER_V3 : styled ? DESIGN_HEADER_V2 : DESIGN_HEADER) + Base64.getEncoder().encodeToString(buffer.toByteArray()) + "\n" + source;
+        return (actions ? DESIGN_HEADER_V5 : design.interactive ? DESIGN_HEADER_V4 : nested ? DESIGN_HEADER_V3 : styled ? DESIGN_HEADER_V2 : DESIGN_HEADER) + Base64.getEncoder().encodeToString(buffer.toByteArray()) + "\n" + source;
     }
     /** Only regenerate unchanged files produced by this version of the designer. */
     public static ScreenDesign parseDesign(String source) throws IOException {
-        boolean interactive = source.startsWith(DESIGN_HEADER_V4);
+        boolean actions = source.startsWith(DESIGN_HEADER_V5);
+        boolean interactive = actions || source.startsWith(DESIGN_HEADER_V4);
         boolean nested = source.startsWith(DESIGN_HEADER_V3);
         boolean styled = interactive || nested || source.startsWith(DESIGN_HEADER_V2);
-        String header = interactive ? DESIGN_HEADER_V4 : nested ? DESIGN_HEADER_V3 : styled ? DESIGN_HEADER_V2 : DESIGN_HEADER;
+        String header = actions ? DESIGN_HEADER_V5 : interactive ? DESIGN_HEADER_V4 : nested ? DESIGN_HEADER_V3 : styled ? DESIGN_HEADER_V2 : DESIGN_HEADER;
         if (!source.startsWith(header)) throw new IOException("This Dart file has no editable Sketchware design.");
         if (source.length() > MAX_TEXT) throw new IOException("Design file too large.");
         int newline = source.indexOf('\n');
@@ -284,8 +301,13 @@ public final class FlutterWorkspace {
             for (int i = 0; i < count; i++) {
                 WidgetKind kind = WidgetKind.valueOf(in.readUTF());
                 String label = in.readUTF();
-                elements.add(styled ? new ScreenElement(kind, label, in.readUTF(), in.readInt(),
-                        ElementAlignment.valueOf(in.readUTF())) : new ScreenElement(kind, label));
+                if (styled) {
+                    String color = in.readUTF();
+                    int size = in.readInt();
+                    ElementAlignment align = ElementAlignment.valueOf(in.readUTF());
+                    elements.add(actions ? new ScreenElement(kind, label, color, size, align,
+                            ButtonAction.valueOf(in.readUTF()), in.readUTF()) : new ScreenElement(kind, label, color, size, align));
+                } else elements.add(new ScreenElement(kind, label));
             }
             if (in.read() != -1) throw new IOException("Unexpected design data.");
             design = new ScreenDesign(name, title, background, padding, spacing, elements, interactive);
@@ -320,6 +342,12 @@ public final class FlutterWorkspace {
             throw new IOException("Choose a different screen class name.");
         if (elements == null || elements.isEmpty() || elements.size() > 100)
             throw new IOException("Add between 1 and 100 widgets.");
+        boolean actions = elements.stream().anyMatch(ScreenElement::hasAction);
+        boolean reset = elements.stream().anyMatch(e -> e.action == ButtonAction.RESET);
+        if (actions && !interactive) throw new IOException("Enable interactive form mode to use button actions.");
+        for (ScreenElement e : elements) validateAction(e);
+        if (actions && Arrays.asList("Navigator", "SnackBar", "ScaffoldMessenger", "TextFormField", "ValueKey").contains(className))
+            throw new IOException("Choose a different screen class name.");
         boolean structured = elements.stream().anyMatch(e -> e.kind.ordinal() >= WidgetKind.ROW_START.ordinal());
         if (structured) validateStructure(elements);
         boolean hasStyles = elements.stream().anyMatch(ScreenElement::isStyled);
@@ -351,8 +379,35 @@ public final class FlutterWorkspace {
                 if (elements.get(i).kind == WidgetKind.SWITCH || elements.get(i).kind == WidgetKind.CHECKBOX)
                     dart.append(i).append(": false, ");
             dart.append("};\n");
+            if (reset) dart.append("  int _formRevision = 0;\n");
             if (buttons) {
                 dart.append("\n  void _handleAction(int index) {\n");
+                if (actions) {
+                    dart.append("    switch (index) {\n");
+                    for (int i = 0; i < elements.size(); i++) {
+                        ScreenElement e = elements.get(i);
+                        if (e.action == ButtonAction.CALLBACK) continue;
+                        dart.append("      case ").append(i).append(":\n");
+                        switch (e.action) {
+                            case MESSAGE:
+                                dart.append("        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(")
+                                    .append(dartString(e.actionArgument)).append(")));\n");
+                                break;
+                            case RESET:
+                                dart.append("        setState(() {\n          _inputs.updateAll((key, value) => '');\n")
+                                    .append("          _toggles.updateAll((key, value) => false);\n")
+                                    .append("          _formRevision++;\n        });\n");
+                                break;
+                            case NAVIGATE:
+                                dart.append("        Navigator.of(context).pushNamed(")
+                                    .append(dartString(e.actionArgument)).append(");\n");
+                                break;
+                            default: break;
+                        }
+                        dart.append("        return;\n");
+                    }
+                    dart.append("    }\n");
+                }
                 dart.append("    widget.onAction?.call(index);\n");
                 dart.append("    widget.onSubmit?.call(index, Map<int, String>.unmodifiable(_inputs), Map<int, bool>.unmodifiable(_toggles));\n");
                 dart.append("  }\n");
@@ -398,16 +453,24 @@ public final class FlutterWorkspace {
                     dart.append("Text(").append(dartString(e.label)).append(style).append(")");
                     break;
                 case BUTTON:
-                    if (interactive)
-                        dart.append("FilledButton(onPressed: widget.onAction == null && widget.onSubmit == null ? null : () => _handleAction(").append(i).append("), child: Text(");
+                    if (interactive) {
+                        dart.append("FilledButton(onPressed: ");
+                        if (e.action == ButtonAction.CALLBACK)
+                            dart.append("widget.onAction == null && widget.onSubmit == null ? null : ");
+                        dart.append("() => _handleAction(").append(i).append("), child: Text(");
+                    }
                     else dart.append("FilledButton(onPressed: onAction == null ? null : () => onAction!(")
                         .append(i).append("), child: Text(");
                     dart.append(dartString(e.label)).append(style).append("))");
                     break;
                 case INPUT:
-                    if (interactive) dart.append("TextFormField(key: const ValueKey(").append(i)
-                        .append("), initialValue: _inputs[").append(i).append("], onChanged: (value) => _inputs[")
-                        .append(i).append("] = value, ");
+                    if (interactive) {
+                        dart.append("TextFormField(key: ");
+                        if (reset) dart.append("ValueKey(_formRevision * 1000 + ").append(i).append(")");
+                        else dart.append("const ValueKey(").append(i).append(")");
+                        dart.append(", initialValue: _inputs[").append(i).append("], onChanged: (value) => _inputs[")
+                            .append(i).append("] = value, ");
+                    }
                     else dart.append("TextField(");
                     if (!style.isEmpty()) dart.append(style.substring(2)).append(", ");
                     dart.append("decoration: InputDecoration(labelText: ")
@@ -464,6 +527,22 @@ public final class FlutterWorkspace {
             } else if (!counts.isEmpty()) counts.push(counts.pop() + 1);
         }
         if (!counts.isEmpty()) throw new IOException("Close every Row or Column with End group.");
+    }
+    private static void validateAction(ScreenElement e) throws IOException {
+        if (e.hasAction() && e.kind != WidgetKind.BUTTON)
+            throw new IOException("Only buttons can have actions.");
+        if (e.actionArgument.length() > 4096) throw new IOException("Action argument is too long.");
+        switch (e.action) {
+            case MESSAGE:
+                if (e.actionArgument.trim().isEmpty()) throw new IOException("Enter a message.");
+                break;
+            case NAVIGATE:
+                if (!e.actionArgument.matches("/[A-Za-z0-9_/-]{0,127}"))
+                    throw new IOException("Enter a named route such as /settings.");
+                break;
+            default:
+                if (!e.actionArgument.isEmpty()) throw new IOException("This action does not accept an argument.");
+        }
     }
     private static void validateElementStyle(ScreenElement e) throws IOException {
         if (e.kind == WidgetKind.ROW_START || e.kind == WidgetKind.COLUMN_START || e.kind == WidgetKind.GROUP_END) {
