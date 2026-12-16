@@ -204,6 +204,76 @@ public final class GitSourceWorkspace {
             Files.move(temp, path, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
         } finally { Files.deleteIfExists(temp); }
     }
+    public static void requireFlutterProject(File directory) throws Exception {
+        String pubspec = read(directory, "pubspec.yaml");
+        if (!java.util.regex.Pattern.compile("(?m)^\\s*sdk\\s*:\\s*['\"]?flutter['\"]?\\s*(?:#.*)?$").matcher(pubspec).find())
+            throw new IOException("A Flutter SDK dependency in the root pubspec.yaml is required.");
+    }
+
+    private static void validateDesignPath(String relative) throws IOException {
+        if (relative == null || !relative.matches("lib/(?:[a-z][a-z0-9_]*/)*[a-z][a-z0-9_]*\\.dart")
+                || "lib/main.dart".equals(relative))
+            throw new IOException("Choose a Dart screen under lib/, not main.dart.");
+    }
+
+    public static List<String> designFiles(File directory) throws Exception {
+        requireFlutterProject(directory);
+        List<String> designs = new ArrayList<>();
+        for (String path : sourceFiles(directory)) {
+            if (!path.startsWith("lib/") || !path.endsWith(".dart") || path.equals("lib/main.dart")) continue;
+            try {
+                Path file = safePath(directory, path);
+                try (InputStream in = Files.newInputStream(file)) {
+                    byte[] prefix = new byte[32];
+                    int count = 0;
+                    while (count < prefix.length) {
+                        int n = in.read(prefix, count, prefix.length - count);
+                        if (n < 0) break;
+                        count += n;
+                    }
+                    if (!new String(prefix, 0, count, StandardCharsets.UTF_8)
+                            .startsWith("// sketchware-flutter-design-")) continue;
+                }
+                validateDesignPath(path);
+                FlutterWorkspace.parseDesign(read(directory, path));
+                designs.add(path);
+            } catch (IOException ignored) { }
+        }
+        return designs;
+    }
+    public static FlutterWorkspace.ScreenDesign readDesign(File directory, String path) throws Exception {
+        requireFlutterProject(directory);
+        validateDesignPath(path);
+        return FlutterWorkspace.parseDesign(read(directory, path));
+    }
+    public static void saveDesign(File directory, String path, FlutterWorkspace.ScreenDesign original,
+                                  FlutterWorkspace.ScreenDesign changed) throws Exception {
+        requireFlutterProject(directory);
+        validateDesignPath(path);
+        save(directory, path, FlutterWorkspace.designSource(original), FlutterWorkspace.designSource(changed));
+    }
+    /** Stage only the new generated screen, without committing or pushing anything. */
+    public static void createDesign(File directory, String relative, FlutterWorkspace.ScreenDesign design) throws Exception {
+        requireFlutterProject(directory);
+        validateDesignPath(relative);
+        byte[] bytes = FlutterWorkspace.designSource(design).getBytes(StandardCharsets.UTF_8);
+        if (bytes.length > MAX_TEXT) throw new IOException("Design exceeds 1 MB.");
+        Path path = safePath(directory, relative);
+        try (Git git = Git.open(directory)) {
+            if (git.getRepository().readDirCache().getEntry(relative) != null)
+                throw new IOException("This path is already tracked.");
+            Files.createDirectories(path.getParent());
+            Files.write(path, bytes, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
+            try {
+                DirCache index = git.add().addFilepattern(relative).call();
+                if (index.getEntry(relative) == null) throw new IOException("Generated file is ignored by Git.");
+            } catch (Exception e) {
+                Files.deleteIfExists(path);
+                throw e;
+            }
+        }
+    }
+
     public static void prepareBuild(File directory, boolean python) throws Exception {
         String relative = python ? PYTHON_WORKFLOW : FLUTTER_WORKFLOW;
         if (python) {
