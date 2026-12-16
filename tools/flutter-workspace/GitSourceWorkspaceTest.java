@@ -57,6 +57,17 @@ public class GitSourceWorkspaceTest {
             GitSourceWorkspace.saveDesign(dir, screen, design, updated);
             check(GitSourceWorkspace.readDesign(dir, screen).title.equals("Updated"), "save generated design");
             reject(() -> GitSourceWorkspace.saveDesign(dir, screen, design, updated));
+            Map<String,String> routes = new LinkedHashMap<>();
+            routes.put("/home", screen);
+            String entry = "lib/sketchware_app.dart";
+            GitSourceWorkspace.createRouteEntry(dir, entry, routes, "/home");
+            String generated = GitSourceWorkspace.read(dir, entry);
+            check(generated.contains("import 'screens/home_screen.dart' as screen0;"), "relative Git route import");
+            check(generated.contains("'/': (context) => screen0.HomeScreen()"), "Git start route");
+            check(generated.equals(FlutterWorkspace.routeEntrySource(GitSourceWorkspace.routeScreens(dir), routes, "/home")), "shared route generator");
+            reject(() -> GitSourceWorkspace.createRouteEntry(dir, entry, routes, "/home"));
+            reject(() -> GitSourceWorkspace.createRouteEntry(dir, "lib/main.dart", routes, "/home"));
+            reject(() -> GitSourceWorkspace.createRouteEntry(dir, "lib/invalid.dart", routes, "/missing"));
             String source = GitSourceWorkspace.read(dir, screen);
             GitSourceWorkspace.save(dir, screen, source, source + "// manual edit\n");
             check(GitSourceWorkspace.designFiles(dir).isEmpty(), "exclude manually edited design");
