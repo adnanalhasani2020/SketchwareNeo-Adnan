@@ -33,6 +33,9 @@ Add Begin Row or Begin Column, then child widgets, then End group. The ordered e
 ## Interactive forms
 Interactive form is enabled by default for new composed screens and can be enabled when reopening older designs. It generates a StatefulWidget, retains text field values and checkbox/switch states while the screen is mounted, and exposes optional onAction(int index) and onSubmit(int index, Map<int, String> inputs, Map<int, bool> toggles) callbacks. Each button is enabled only when at least one callback is supplied by the host app. Callback indices are zero-based positions in the design list, including group markers; reordering changes indices. The callbacks are Dart integration points, not visual blocks or database bindings. No persistent storage or network submission is implied. Interactive layouts use v4 metadata; v1–v3 remain compatible.
 
+## Built-in button actions
+In interactive form mode, tap a button in the composer and choose App callback, Show message, Reset form or Open named route. Message uses a SnackBar; reset clears local text and toggle state; navigation uses Navigator.pushNamed with a route such as /settings. The host application must register the named route before navigation can work. Built-in actions execute without host callbacks; callback actions still require application wiring. No database submission or arbitrary code execution is generated. Action designs use v5 metadata and older formats remain readable.
+
 ## Not implemented
 - Flutter/Dart SDK installation, pub get, analyzer/LSP, run, hot reload or local APK/AAB/Web build.
 - Drag-and-drop Flutter widget editor, reverse conversion of arbitrary Dart to blocks, project creation from templates, removing or renaming source files, full YAML validation and automatic dependency resolution.
