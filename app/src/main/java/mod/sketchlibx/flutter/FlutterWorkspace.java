@@ -149,6 +149,188 @@ public final class FlutterWorkspace {
             throw new IOException("Use a Dart path such as lib/screens/home.dart.");
         rewriteText(archive, report.root + relativePath, text, true);
     }
+    /** Generate an independent Material screen, without replacing main.dart or navigation. */
+    public static void createMaterialScreen(File archive, String relativePath, String className,
+                                             String title, String body, String button) throws IOException {
+        createDart(archive, relativePath, materialScreenSource(className, title, body, button));
+    }
+
+    public static String materialScreenSource(String className, String title, String body, String button) throws IOException {
+        if (className == null || !className.matches("[A-Z][A-Za-z0-9]*") ||
+                Arrays.asList("Object", "String", "Widget", "StatelessWidget", "StatefulWidget",
+                        "BuildContext", "Scaffold", "AppBar", "Text", "Center", "Padding", "Column",
+                        "MainAxisSize", "EdgeInsets", "SizedBox", "FilledButton", "VoidCallback", "Key",
+                        "MaterialApp", "Theme", "List", "Map", "Set", "Future", "Never", "Null",
+                        "Function", "Record", "Type", "Symbol", "DateTime", "Duration", "Exception",
+                        "Error", "Iterable", "Enum", "Runes", "StackTrace", "RegExp", "BigInt", "Uri")
+                        .contains(className))
+            throw new IOException("Use a unique PascalCase screen class name, such as HomeScreen.");
+        StringBuilder dart = new StringBuilder("import 'package:flutter/material.dart';\n\n");
+        dart.append("class ").append(className).append(" extends StatelessWidget {\n");
+        dart.append("  const ").append(className).append("({super.key");
+        boolean hasButton = button != null && !button.trim().isEmpty();
+        if (hasButton) dart.append(", this.onPressed");
+        dart.append("});\n");
+        if (hasButton) dart.append("  final VoidCallback? onPressed;\n");
+        dart.append("\n  @override\n  Widget build(BuildContext context) {\n");
+        dart.append("    return Scaffold(\n");
+        dart.append("      appBar: AppBar(title: Text(").append(dartString(title)).append(")),\n");
+        dart.append("      body: Center(\n        child: Padding(\n          padding: const EdgeInsets.all(24),\n");
+        dart.append("          child: Column(\n            mainAxisSize: MainAxisSize.min,\n            children: [\n");
+        dart.append("              Text(").append(dartString(body)).append("),\n");
+        if (hasButton) {
+            dart.append("              const SizedBox(height: 16),\n");
+            dart.append("              FilledButton(onPressed: onPressed, child: Text(")
+                    .append(dartString(button)).append(")),\n");
+        }
+        dart.append("            ],\n          ),\n        ),\n      ),\n    );\n  }\n}\n");
+        return dart.toString();
+    }
+
+    /** Escape literals rather than allowing user text to inject Dart interpolation/code. */
+    private static String dartString(String value) {
+        if (value == null) value = "";
+        StringBuilder out = new StringBuilder("'");
+        for (int i = 0; i < value.length(); i++) {
+            char ch = value.charAt(i);
+            switch (ch) {
+                case '\\': out.append("\\\\"); break;
+                case '\'': out.append("\\'"); break;
+                case '
+    public static void addGitHubBuildWorkflow(File archive) throws IOException {
+        Report report = requireReport(archive);
+        try (ZipFile zip = new ZipFile(archive)) {
+            if (zip.getEntry(report.root + "lib/main.dart") == null ||
+                    (zip.getEntry(report.root + "android/app/build.gradle") == null &&
+                     zip.getEntry(report.root + "android/app/build.gradle.kts") == null))
+                throw new IOException("An Android Flutter app with lib/main.dart and android/app Gradle is required.");
+        }
+        rewriteText(archive, report.root + ".github/workflows/sketchware-flutter-build.yml",
+                GITHUB_BUILD_WORKFLOW, true);
+    }
+    private static final String GITHUB_BUILD_WORKFLOW = """
+            name: Sketchware Flutter debug APK
+            on:
+              workflow_dispatch:
+                inputs:
+                  flutter_version:
+                    description: Flutter SDK version (leave blank for stable)
+                    required: false
+                    type: string
+                    default: ''
+            permissions:
+              contents: read
+            jobs:
+              build:
+                runs-on: ubuntu-latest
+                timeout-minutes: 30
+                steps:
+                  - uses: actions/checkout@v4
+                    with:
+                      persist-credentials: false
+                  - uses: actions/setup-java@v4
+                    with:
+                      distribution: temurin
+                      java-version: '17'
+                  - uses: subosito/flutter-action@v2
+                    with:
+                      channel: stable
+                      flutter-version: ${{ inputs.flutter_version }}
+                  - run: flutter pub get
+                  - run: flutter build apk --debug
+                  - uses: actions/upload-artifact@v4
+                    with:
+                      name: flutter-debug-apk
+                      path: build/app/outputs/flutter-apk/app-debug.apk
+                      if-no-files-found: error
+                      retention-days: 7
+            """;
+
+    private static Report requireReport(File archive) throws IOException {
+        Report report = inspect(archive);
+        if (report == null) throw new IOException("Not a Flutter project.");
+        return report;
+    }
+    /** Rewrite in a sibling temporary ZIP; the previous archive stays until replacement. */
+    public static void writeDart(File archive, String path, String text) throws IOException {
+        Report report = requireReport(archive);
+        if (!report.dartFiles.contains(path)) throw new IOException("Unknown Dart source.");
+        rewriteText(archive, path, text, false);
+    }
+    private static synchronized void rewriteText(File archive, String path, String text, boolean create) throws IOException {
+        byte[] replacement = text.getBytes(StandardCharsets.UTF_8);
+        if (replacement.length > MAX_TEXT) throw new IOException("Text file exceeds 1 MB.");
+        try (ZipFile zip = new ZipFile(archive)) {
+            ZipEntry existing = zip.getEntry(path);
+            if (create && existing != null) throw new IOException("File already exists: " + path);
+            if (!create && (existing == null || existing.isDirectory())) throw new IOException("Unknown source: " + path);
+            if (create) {
+                // Reject parent file conflicts before writing an unusable archive.
+                for (int slash = path.indexOf('/'); slash >= 0; slash = path.indexOf('/', slash + 1)) {
+                    ZipEntry parent = zip.getEntry(path.substring(0, slash));
+                    if (parent != null && !parent.isDirectory()) throw new IOException("Parent is a file.");
+                }
+                if (zip.getEntry(path + "/") != null) throw new IOException("Path is a directory.");
+                Enumeration<? extends ZipEntry> existingEntries = zip.entries();
+                while (existingEntries.hasMoreElements())
+                    if (existingEntries.nextElement().getName().startsWith(path + "/"))
+                        throw new IOException("Path is a directory.");
+            }
+        }
+        File temp = File.createTempFile("edit-", ".tmp", archive.getParentFile());
+        try {
+            long total = 0;
+            try (ZipFile zip = new ZipFile(archive);
+                 ZipOutputStream out = new ZipOutputStream(new BufferedOutputStream(new FileOutputStream(temp)))) {
+                Enumeration<? extends ZipEntry> entries = zip.entries();
+                byte[] buffer = new byte[16384];
+                while (entries.hasMoreElements()) {
+                    ZipEntry e = entries.nextElement();
+                    ZipEntry copy = new ZipEntry(e.getName());
+                    if (e.getTime() >= 0) copy.setTime(e.getTime());
+                    out.putNextEntry(copy);
+                    if (e.getName().equals(path)) {
+                        total += replacement.length;
+                        if (total > MAX_BYTES) throw new IOException("Workspace too large.");
+                        out.write(replacement);
+                    } else if (!e.isDirectory()) {
+                        try (InputStream in = zip.getInputStream(e)) {
+                            int n;
+                            while ((n = in.read(buffer)) != -1) {
+                                total += n;
+                                if (total > MAX_BYTES) throw new IOException("Workspace too large.");
+                                out.write(buffer, 0, n);
+                            }
+                        }
+                    }
+                    out.closeEntry();
+                }
+                if (create) {
+                    if (total > MAX_BYTES - replacement.length) throw new IOException("Workspace too large.");
+                    out.putNextEntry(new ZipEntry(path));
+                    out.write(replacement);
+                    out.closeEntry();
+                }
+            }
+            if (inspect(temp) == null) throw new IOException("Edited workspace invalid.");
+            // Same directory; fail rather than risk a non-atomic replacement.
+            Files.move(temp.toPath(), archive.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        } finally { Files.deleteIfExists(temp.toPath()); }
+    }
+}
+: out.append("\\$"); break;
+                case '\n': out.append("\\n"); break;
+                case '\r': out.append("\\r"); break;
+                case '\t': out.append("\\t"); break;
+                default:
+                    if (ch < 32 || ch == 127 || ch == 0x2028 || ch == 0x2029)
+                        out.append(String.format(Locale.ROOT, "\\u%04x", (int) ch));
+                    else out.append(ch);
+            }
+        }
+        return out.append("'").toString();
+    }
+
     /** Add an opt-in GitHub Actions build template; never overwrite an existing workflow. */
     public static void addGitHubBuildWorkflow(File archive) throws IOException {
         Report report = requireReport(archive);
