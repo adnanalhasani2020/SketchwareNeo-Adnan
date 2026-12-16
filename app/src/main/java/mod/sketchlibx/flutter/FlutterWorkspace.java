@@ -187,7 +187,7 @@ public final class FlutterWorkspace {
         return dart.toString();
     }
 
-    public enum WidgetKind { TEXT, BUTTON, INPUT, DIVIDER, SPACER, CARD }
+    public enum WidgetKind { TEXT, BUTTON, INPUT, DIVIDER, SPACER, CARD, ROW_START, COLUMN_START, GROUP_END, ICON, SWITCH, CHECKBOX }
     public enum ElementAlignment { STRETCH, START, CENTER, END }
     public static final class ScreenElement {
         public final WidgetKind kind;
@@ -226,6 +226,7 @@ public final class FlutterWorkspace {
 
     private static final String DESIGN_HEADER = "// sketchware-flutter-design-v1: ";
     private static final String DESIGN_HEADER_V2 = "// sketchware-flutter-design-v2: ";
+    private static final String DESIGN_HEADER_V3 = "// sketchware-flutter-design-v3: ";
     public static String designSource(ScreenDesign design) throws IOException {
         if (design.padding < 0 || design.padding > 64 || design.spacing < 0 || design.spacing > 64)
             throw new IOException("Padding and spacing must be 0–64.");
@@ -234,7 +235,8 @@ public final class FlutterWorkspace {
         if (design.title.length() > 8192) throw new IOException("Title is too long.");
         if (Arrays.asList("Color", "Colors").contains(design.className)) throw new IOException("Choose a different screen class name.");
         String source = composeScreenSource(design.className, design.title, design.elements, design.padding, design.spacing, design.background);
-        boolean styled = design.elements.stream().anyMatch(ScreenElement::isStyled);
+        boolean nested = design.elements.stream().anyMatch(e -> e.kind.ordinal() >= WidgetKind.ROW_START.ordinal());
+        boolean styled = nested || design.elements.stream().anyMatch(ScreenElement::isStyled);
         ByteArrayOutputStream buffer = new ByteArrayOutputStream();
         try (DataOutputStream out = new DataOutputStream(buffer)) {
             out.writeUTF(design.className);
@@ -253,12 +255,13 @@ public final class FlutterWorkspace {
                 }
             }
         }
-        return (styled ? DESIGN_HEADER_V2 : DESIGN_HEADER) + Base64.getEncoder().encodeToString(buffer.toByteArray()) + "\n" + source;
+        return (nested ? DESIGN_HEADER_V3 : styled ? DESIGN_HEADER_V2 : DESIGN_HEADER) + Base64.getEncoder().encodeToString(buffer.toByteArray()) + "\n" + source;
     }
     /** Only regenerate unchanged files produced by this version of the designer. */
     public static ScreenDesign parseDesign(String source) throws IOException {
-        boolean styled = source.startsWith(DESIGN_HEADER_V2);
-        String header = styled ? DESIGN_HEADER_V2 : DESIGN_HEADER;
+        boolean nested = source.startsWith(DESIGN_HEADER_V3);
+        boolean styled = nested || source.startsWith(DESIGN_HEADER_V2);
+        String header = nested ? DESIGN_HEADER_V3 : styled ? DESIGN_HEADER_V2 : DESIGN_HEADER;
         if (!source.startsWith(header)) throw new IOException("This Dart file has no editable Sketchware design.");
         if (source.length() > MAX_TEXT) throw new IOException("Design file too large.");
         int newline = source.indexOf('\n');
@@ -309,8 +312,13 @@ public final class FlutterWorkspace {
             throw new IOException("Choose a different screen class name.");
         if (elements == null || elements.isEmpty() || elements.size() > 100)
             throw new IOException("Add between 1 and 100 widgets.");
+        boolean structured = elements.stream().anyMatch(e -> e.kind.ordinal() >= WidgetKind.ROW_START.ordinal());
+        if (structured) validateStructure(elements);
         boolean hasStyles = elements.stream().anyMatch(ScreenElement::isStyled);
         if (hasStyles && Arrays.asList("Align", "AlignmentDirectional", "TextStyle", "Color").contains(className))
+            throw new IOException("Choose a different screen class name.");
+        if (structured && Arrays.asList("Row", "Column", "Expanded", "Icon", "Icons", "SwitchListTile",
+                "CheckboxListTile", "MainAxisAlignment").contains(className))
             throw new IOException("Choose a different screen class name.");
         StringBuilder dart = new StringBuilder("import 'package:flutter/material.dart';\n\n");
         dart.append("class ").append(className).append(" extends StatelessWidget {\n");
@@ -324,11 +332,30 @@ public final class FlutterWorkspace {
         if (!background.isEmpty()) dart.append("      backgroundColor: const Color(0xFF").append(background.substring(1)).append("),\n");
         dart.append("      body: SafeArea(\n        child: ListView(\n          padding: const EdgeInsets.all(")
                 .append(padding).append("),\n          children: [\n");
+        Deque<WidgetKind> groups = new ArrayDeque<>();
         for (int i = 0; i < elements.size(); i++) {
             ScreenElement e = elements.get(i);
             if (e.label.length() > 8192) throw new IOException("Widget text is too long.");
             validateElementStyle(e);
+            if (e.kind == WidgetKind.ROW_START || e.kind == WidgetKind.COLUMN_START) {
+                if (!groups.isEmpty() && groups.peek() == WidgetKind.ROW_START) dart.append("Expanded(child: ");
+                dart.append(e.kind == WidgetKind.ROW_START ? "Row(" : "Column(crossAxisAlignment: CrossAxisAlignment.stretch, ");
+                dart.append("children: [\n");
+                groups.push(e.kind);
+                continue;
+            }
+            if (e.kind == WidgetKind.GROUP_END) {
+                groups.pop();
+                dart.append("])");
+                if (!groups.isEmpty() && groups.peek() == WidgetKind.ROW_START) dart.append(")");
+                dart.append(",\n");
+                if (groups.isEmpty() || groups.peek() != WidgetKind.ROW_START)
+                    dart.append("const SizedBox(height: ").append(spacing).append("),\n");
+                continue;
+            }
+            boolean inRow = !groups.isEmpty() && groups.peek() == WidgetKind.ROW_START;
             dart.append("            ");
+            if (inRow) dart.append("Expanded(child: ");
             if (e.alignment != ElementAlignment.STRETCH)
                 dart.append("Align(alignment: AlignmentDirectional.")
                     .append(e.alignment == ElementAlignment.START ? "centerStart" :
@@ -359,15 +386,53 @@ public final class FlutterWorkspace {
                     dart.append("Card(child: Padding(padding: const EdgeInsets.all(16), child: Text(")
                         .append(dartString(e.label)).append(style).append(")))");
                     break;
+                case ICON:
+                    dart.append("Icon(Icons.").append(e.label);
+                    if (!e.color.isEmpty()) dart.append(", color: Color(0xFF").append(e.color.substring(1)).append(")");
+                    if (e.fontSize != 0) dart.append(", size: ").append(e.fontSize);
+                    dart.append(")");
+                    break;
+                case SWITCH:
+                    dart.append("SwitchListTile(title: Text(").append(dartString(e.label)).append(style)
+                        .append("), value: false, onChanged: null)");
+                    break;
+                case CHECKBOX:
+                    dart.append("CheckboxListTile(title: Text(").append(dartString(e.label)).append(style)
+                        .append("), value: false, onChanged: null)");
+                    break;
+                default: throw new IOException("Unexpected group marker.");
             }
             if (e.alignment != ElementAlignment.STRETCH) dart.append(")");
-            dart.append(",\n            const SizedBox(height: ").append(spacing).append("),\n");
+            if (inRow) dart.append(")");
+            dart.append(",\n");
+            if (!inRow) dart.append("            const SizedBox(height: ").append(spacing).append("),\n");
         }
         dart.append("          ],\n        ),\n      ),\n    );\n  }\n}\n");
         return dart.toString();
     }
 
+    private static void validateStructure(List<ScreenElement> elements) throws IOException {
+        Deque<Integer> counts = new ArrayDeque<>();
+        for (ScreenElement e : elements) {
+            if (e.kind == WidgetKind.ROW_START || e.kind == WidgetKind.COLUMN_START) {
+                if (counts.size() >= 8) throw new IOException("Maximum group depth is 8.");
+                if (!counts.isEmpty()) counts.push(counts.pop() + 1);
+                counts.push(0);
+            } else if (e.kind == WidgetKind.GROUP_END) {
+                if (counts.isEmpty() || counts.pop() == 0) throw new IOException("Group must have a matching start and at least one child.");
+            } else if (!counts.isEmpty()) counts.push(counts.pop() + 1);
+        }
+        if (!counts.isEmpty()) throw new IOException("Close every Row or Column with End group.");
+    }
     private static void validateElementStyle(ScreenElement e) throws IOException {
+        if (e.kind == WidgetKind.ROW_START || e.kind == WidgetKind.COLUMN_START || e.kind == WidgetKind.GROUP_END) {
+            if (e.isStyled() || !e.label.isEmpty()) throw new IOException("Group markers do not have text or styling.");
+        }
+        if (e.kind == WidgetKind.ICON && !Arrays.asList("home", "person", "settings", "search", "add", "check",
+                "favorite", "shopping_cart", "phone", "email", "info", "star", "menu", "close").contains(e.label))
+            throw new IOException("Choose a supported Material icon.");
+        if ((e.kind == WidgetKind.SWITCH || e.kind == WidgetKind.CHECKBOX) && e.alignment != ElementAlignment.STRETCH)
+            throw new IOException("Switch and checkbox tiles use full width.");
         if (!e.color.isEmpty() && !e.color.matches("#[0-9A-F]{6}"))
             throw new IOException("Widget color must be #RRGGBB or blank.");
         if (e.fontSize != 0 && (e.fontSize < 8 || e.fontSize > 96))
