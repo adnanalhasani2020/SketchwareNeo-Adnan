@@ -682,16 +682,20 @@ public class AndroidStudioImportActivity extends AppCompatActivity {
 
     private void downloadGitBuild(GitHubBuildClient client, GitHubBuildClient.Artifact artifact, boolean apk) {
         runWorking("Downloading GitHub artifact…", () -> {
-            File zip = File.createTempFile("build-", ".zip", getCacheDir());
-            File output = zip;
+            // Artifact IDs are immutable; keep one private partial file per artifact for retries.
+            File zip = new File(getCacheDir(), "github-artifact-" + artifact.id + ".part");
+            File output = null;
             boolean handedOff = false;
             try {
-                client.download(artifact, zip);
-                if (apk) {
-                    output = File.createTempFile("build-", ".apk", getCacheDir());
-                    GitHubBuildClient.extractSingleApk(zip, output);
-                    zip.delete();
+                client.download(artifact, zip, (received, total) -> updateStatus(String.format(Locale.ROOT,
+                        "Downloading %.1f / %.1f MB (%d%%)", received / 1000000.0, total / 1000000.0,
+                        total > 0 ? received * 100 / total : 0)));
+                output = File.createTempFile("build-", apk ? ".apk" : ".zip", getCacheDir());
+                if (apk) GitHubBuildClient.extractSingleApk(zip, output);
+                else try (InputStream in = new FileInputStream(zip); OutputStream out = new FileOutputStream(output)) {
+                    copyStream(in, out, MAX_TREE_BYTES);
                 }
+                zip.delete();
                 File downloaded = output;
                 main.post(() -> {
                     setWorking(false);
@@ -704,7 +708,8 @@ public class AndroidStudioImportActivity extends AppCompatActivity {
                 });
                 handedOff = true;
             } finally {
-                if (!handedOff) { zip.delete(); output.delete(); }
+                // Keep the artifact cache if interrupted; only discard the temporary export.
+                if (!handedOff && output != null) output.delete();
             }
         });
     }
