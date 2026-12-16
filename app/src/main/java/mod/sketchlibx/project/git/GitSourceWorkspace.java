@@ -71,6 +71,22 @@ public final class GitSourceWorkspace {
         if (push != null && !githubUrl(push).equals(canonical)) throw new IOException("Unexpected push URL.");
         return canonical;
     }
+    public static final class BuildRef {
+        public final String repository, branch, sha;
+        BuildRef(String repository, String branch, String sha) {
+            this.repository = repository; this.branch = branch; this.sha = sha;
+        }
+    }
+    public static BuildRef buildRef(File directory, boolean requireClean) throws Exception {
+        try (Git git = Git.open(directory)) {
+            if (requireClean && !git.status().call().isClean())
+                throw new IOException("Commit and push local changes before starting a build.");
+            ObjectId head = git.getRepository().resolve("HEAD");
+            if (head == null) throw new IOException("No commit to build.");
+            return new BuildRef(remote(git), checkedBranch(git).substring("refs/heads/".length()), head.name());
+        }
+    }
+
     public static String describe(File directory) throws Exception {
         try (Git git = Git.open(directory)) {
             ObjectId head = git.getRepository().resolve("HEAD");
