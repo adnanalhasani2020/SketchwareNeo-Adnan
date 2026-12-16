@@ -45,6 +45,9 @@ Choose **Compose Dart logic** to create a new standalone numeric Dart function. 
 ## Editable logic and extended arithmetic
 New logic files contain versioned block metadata in a Dart comment. Choose **Reopen Dart logic** to edit and regenerate an unchanged saved logic file; stale or manually edited Dart is rejected rather than overwritten. Files generated before metadata support remain source-only. The block set now includes Divide, Remainder, If less, If not equal, If at least and If at most. Literal zero divisors are rejected, and variable divisors have a generated runtime zero check. Function inputs, variables and return values are still numeric. The saved block representation travels with the Dart file when exported.
 
+## Typed logic
+The editor supports numeric, String and bool parameters, variables and inferred return values. Text literals use single quotes around literal text (the generator escapes embedded quotes, dollar signs and backslashes); boolean literals are true and false. Join text, AND, OR, NOT and If true blocks are available. Assignment and equality check matching operand types; ordered comparisons and arithmetic require numbers. New typed blocks use v2 metadata, and previous numeric designs remain supported. Lists, maps, JSON and direct visual event binding are not yet implemented.
+
 ## Not implemented
 - Flutter/Dart SDK installation, pub get, analyzer/LSP, run, hot reload or local APK/AAB/Web build.
 - Drag-and-drop Flutter widget editor, reverse conversion of arbitrary Dart to blocks, project creation from templates, removing or renaming source files, full YAML validation and automatic dependency resolution.
