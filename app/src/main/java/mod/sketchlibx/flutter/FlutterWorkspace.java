@@ -149,6 +149,56 @@ public final class FlutterWorkspace {
             throw new IOException("Use a Dart path such as lib/screens/home.dart.");
         rewriteText(archive, report.root + relativePath, text, true);
     }
+    /** Add an opt-in GitHub Actions build template; never overwrite an existing workflow. */
+    public static void addGitHubBuildWorkflow(File archive) throws IOException {
+        Report report = requireReport(archive);
+        try (ZipFile zip = new ZipFile(archive)) {
+            if (zip.getEntry(report.root + "lib/main.dart") == null ||
+                    (zip.getEntry(report.root + "android/app/build.gradle") == null &&
+                     zip.getEntry(report.root + "android/app/build.gradle.kts") == null))
+                throw new IOException("An Android Flutter app with lib/main.dart and android/app Gradle is required.");
+        }
+        rewriteText(archive, report.root + ".github/workflows/sketchware-flutter-build.yml",
+                GITHUB_BUILD_WORKFLOW, true);
+    }
+    private static final String GITHUB_BUILD_WORKFLOW = """
+            name: Sketchware Flutter debug APK
+            on:
+              workflow_dispatch:
+                inputs:
+                  flutter_version:
+                    description: Flutter SDK version (leave blank for stable)
+                    required: false
+                    type: string
+                    default: ''
+            permissions:
+              contents: read
+            jobs:
+              build:
+                runs-on: ubuntu-latest
+                timeout-minutes: 30
+                steps:
+                  - uses: actions/checkout@v4
+                    with:
+                      persist-credentials: false
+                  - uses: actions/setup-java@v4
+                    with:
+                      distribution: temurin
+                      java-version: '17'
+                  - uses: subosito/flutter-action@v2
+                    with:
+                      channel: stable
+                      flutter-version: ${{ inputs.flutter_version }}
+                  - run: flutter pub get
+                  - run: flutter build apk --debug
+                  - uses: actions/upload-artifact@v4
+                    with:
+                      name: flutter-debug-apk
+                      path: build/app/outputs/flutter-apk/app-debug.apk
+                      if-no-files-found: error
+                      retention-days: 7
+            """;
+
     private static Report requireReport(File archive) throws IOException {
         Report report = inspect(archive);
         if (report == null) throw new IOException("Not a Flutter project.");
