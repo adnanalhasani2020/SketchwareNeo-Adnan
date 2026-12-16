@@ -47,6 +47,7 @@ import java.util.zip.ZipOutputStream;
 
 import mod.sketchlibx.importer.ASProjectImporter;
 import mod.sketchlibx.project.git.GitSourceWorkspace;
+import mod.sketchlibx.project.git.LocalSourceBuild;
 import mod.sketchlibx.project.git.GitHubBuildClient;
 import mod.sketchlibx.flutter.FlutterWorkspace;
 import mod.sketchlibx.flutter.PubspecPackages;
@@ -558,7 +559,7 @@ public class AndroidStudioImportActivity extends AppCompatActivity {
                                 .setTitle("Git project actions")
                                 .setItems(new String[]{"Edit tracked source", "Pull updates (fast-forward only)",
                                         "Commit local changes", "Push commits", "Prepare Flutter APK build",
-                                        "Prepare Python Android APK build", "Start or monitor GitHub build", "Flutter screen designer", "Generate Flutter navigation", "Open GitHub Actions"}, (dd, choice) -> {
+                                        "Prepare Python Android APK build", "Start or monitor GitHub build", "Flutter screen designer", "Generate Flutter navigation", "Local toolchain / build", "Open GitHub Actions"}, (dd, choice) -> {
                                     if (choice == 0) chooseGitSourceFile(repo);
                                     else if (choice == 1) syncGitSource(repo, false, status);
                                     else if (choice == 2) commitGitSource(repo, status);
@@ -567,6 +568,7 @@ public class AndroidStudioImportActivity extends AppCompatActivity {
                                     else if (choice == 6) chooseGitBuildLanguage(repo);
                                     else if (choice == 7) openGitFlutterDesigner(repo);
                                     else if (choice == 8) configureFlutterRoutes(repo, true);
+                                    else if (choice == 9) chooseLocalToolchain(repo);
                                     else {
                                         String address = status.split("\n", 2)[0];
                                         if (address.endsWith(".git")) address = address.substring(0, address.length() - 4);
@@ -603,6 +605,76 @@ public class AndroidStudioImportActivity extends AppCompatActivity {
                                 });
                             }
                         }).setNegativeButton("Close", null).show();
+            });
+        });
+    }
+
+    private void chooseLocalToolchain(File repo) {
+        LocalSourceBuild.Tool[] tools = LocalSourceBuild.Tool.values();
+        new MaterialAlertDialogBuilder(this).setTitle("Local toolchain")
+                .setItems(new String[]{"Flutter SDK", "Python interpreter", "Buildozer", "Java JDK"}, (d, i) -> localToolchainOptions(repo, tools[i]))
+                .setNegativeButton("Close", null).show();
+    }
+
+    private void localToolchainOptions(File repo, LocalSourceBuild.Tool tool) {
+        android.widget.LinearLayout fields = gitFields();
+        android.widget.EditText executable = screenField(fields, "Absolute executable path", "");
+        android.widget.EditText sdk = screenField(fields, "Android SDK path (optional)", "");
+        android.widget.EditText javaHome = screenField(fields, "JAVA_HOME (optional)", "");
+        android.widget.EditText entry = screenField(fields, "Flutter entry point", "lib/main.dart");
+        if (tool != LocalSourceBuild.Tool.FLUTTER) {
+            fields.getChildAt(fields.getChildCount() - 2).setVisibility(View.GONE);
+            entry.setVisibility(View.GONE);
+        }
+        android.widget.ScrollView scroll = new android.widget.ScrollView(this);
+        scroll.addView(fields);
+        MaterialAlertDialogBuilder builder = new MaterialAlertDialogBuilder(this)
+                .setTitle("Local " + tool.name())
+                .setMessage("Requires an installed executable compatible with this Android app's process and CPU. This does not install SDKs or access a separate Termux app. GitHub build remains available.")
+                .setView(scroll).setNegativeButton("Cancel", null)
+                .setNeutralButton("Check version", (d, w) -> runLocalToolchain(repo, tool,
+                        executable.getText().toString().trim(), sdk.getText().toString().trim(),
+                        javaHome.getText().toString().trim(), entry.getText().toString().trim(), false));
+        if (tool == LocalSourceBuild.Tool.FLUTTER || tool == LocalSourceBuild.Tool.BUILDOZER) {
+            builder.setPositiveButton("Build APK", (d, w) ->
+                    new MaterialAlertDialogBuilder(this).setTitle("Run local project build?")
+                            .setMessage("Only build a trusted repository. Build scripts can execute code with Sketchware's permissions, use storage and download dependencies. Local Android host compatibility is experimental.")
+                            .setNegativeButton("Cancel", null).setPositiveButton("Run", (dd, ww) ->
+                                    runLocalToolchain(repo, tool, executable.getText().toString().trim(),
+                                            sdk.getText().toString().trim(), javaHome.getText().toString().trim(),
+                                            entry.getText().toString().trim(), true)).show());
+        }
+        builder.show();
+    }
+
+    private void runLocalToolchain(File repo, LocalSourceBuild.Tool tool, String executable,
+                                   String sdk, String javaHome, String entry, boolean build) {
+        runWorking(build ? "Starting local build…" : "Checking toolchain…", () -> {
+            File home = new File(getFilesDir(), "local_toolchain_home");
+            File log = File.createTempFile("local-build-", ".log", getCacheDir());
+            String title;
+            try {
+                LocalSourceBuild.Result result = LocalSourceBuild.run(repo, home, log, tool, executable, sdk, javaHome,
+                        build, entry, this::updateStatus);
+                title = result.summary;
+            } catch (Exception e) {
+                title = "Local tool stopped: " + e.getMessage();
+            }
+            String outcome = title;
+            String tail = LocalSourceBuild.logTail(log);
+            main.post(() -> {
+                setWorking(false);
+                if (binding == null || isFinishing() || isDestroyed()) return;
+                android.widget.TextView output = new android.widget.TextView(this);
+                output.setTextIsSelectable(true);
+                output.setTypeface(android.graphics.Typeface.MONOSPACE);
+                output.setText(tail);
+                output.setPadding(20, 16, 20, 16);
+                android.widget.ScrollView scroll = new android.widget.ScrollView(this);
+                scroll.addView(output);
+                new MaterialAlertDialogBuilder(this).setTitle(outcome).setView(scroll)
+                        .setMessage(build ? "Check the output for the APK path. A zero exit code alone does not verify an APK." : "Version check only.")
+                        .setPositiveButton("Close", null).show();
             });
         });
     }
