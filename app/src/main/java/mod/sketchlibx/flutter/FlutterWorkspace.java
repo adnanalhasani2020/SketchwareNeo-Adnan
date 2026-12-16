@@ -201,7 +201,7 @@ public final class FlutterWorkspace {
     public static String composeScreenSource(String className, String title, List<ScreenElement> elements) throws IOException {
         materialScreenSource(className, title, "", ""); // reuse identifier validation
         if (Arrays.asList("TextField", "InputDecoration", "Divider", "Card", "ListView",
-                "CrossAxisAlignment", "SafeArea").contains(className))
+                "CrossAxisAlignment", "SafeArea", "OutlineInputBorder").contains(className))
             throw new IOException("Choose a different screen class name.");
         if (elements == null || elements.isEmpty() || elements.size() > 100)
             throw new IOException("Add between 1 and 100 widgets.");
