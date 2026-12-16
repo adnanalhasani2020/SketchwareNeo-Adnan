@@ -1,0 +1,32 @@
+name: Git source workspace tests
+on:
+  push:
+    branches: [feature/flutter-workspace]
+    paths:
+      - 'app/src/main/java/mod/sketchlibx/project/git/GitSourceWorkspace.java'
+      - 'app/src/main/java/mod/sketchlibx/flutter/FlutterWorkspace.java'
+      - 'tools/flutter-workspace/GitSourceWorkspaceTest.java'
+      - 'tools/flutter-workspace/git-test-pom.xml'
+      - '.github/workflows/git-source-workspace-tests.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  git-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Compile and test using JGit
+        run: |
+          OUT=$(mktemp -d)
+          mvn -q -f tools/flutter-workspace/git-test-pom.xml dependency:build-classpath -Dmdep.outputFile="$OUT/classpath"
+          CP=$(cat "$OUT/classpath")
+          javac -cp "$CP" -d "$OUT" app/src/main/java/mod/sketchlibx/flutter/FlutterWorkspace.java app/src/main/java/mod/sketchlibx/project/git/GitSourceWorkspace.java tools/flutter-workspace/GitSourceWorkspaceTest.java
+          java -cp "$OUT:$CP" GitSourceWorkspaceTest
