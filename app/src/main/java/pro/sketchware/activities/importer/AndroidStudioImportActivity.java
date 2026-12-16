@@ -47,6 +47,7 @@ import java.util.zip.ZipOutputStream;
 
 import mod.sketchlibx.importer.ASProjectImporter;
 import mod.sketchlibx.flutter.FlutterWorkspace;
+import mod.sketchlibx.flutter.PubspecPackages;
 import mod.sketchlibx.flutter.FlutterDesignPreview;
 import mod.sketchlibx.flutter.DartLogic;
 import mod.sketchlibx.importer.AndroidStudioProjectInspector;
@@ -497,7 +498,7 @@ public class AndroidStudioImportActivity extends AppCompatActivity {
                 setWorking(false);
                 if (binding == null || isFinishing() || isDestroyed()) return;
                 new MaterialAlertDialogBuilder(this).setTitle(info.packageName)
-                        .setItems(new String[]{"Edit Dart source", "Create Dart file", "Create Material screen", "Compose Flutter screen", "Reopen composed screen", "Generate app navigation", "Compose Dart logic", "Reopen Dart logic", "Edit pubspec.yaml (packages/assets)", "Prepare GitHub APK build", "Export Flutter ZIP"}, (d, choice) -> {
+                        .setItems(new String[]{"Edit Dart source", "Create Dart file", "Create Material screen", "Compose Flutter screen", "Reopen composed screen", "Generate app navigation", "Compose Dart logic", "Reopen Dart logic", "Manage Flutter packages", "Edit pubspec.yaml (packages/assets)", "Prepare GitHub APK build", "Export Flutter ZIP"}, (d, choice) -> {
                             if (choice == 0) selectDartFile(archive);
                             else if (choice == 1) createDartFile(archive);
                             else if (choice == 2) createMaterialScreen(archive);
@@ -506,13 +507,101 @@ public class AndroidStudioImportActivity extends AppCompatActivity {
                             else if (choice == 5) configureFlutterRoutes(archive);
                             else if (choice == 6) composeDartLogic(archive, null, null);
                             else if (choice == 7) reopenDartLogic(archive);
-                            else if (choice == 8) editDartFile(archive, null);
-                            else if (choice == 9) prepareGitHubBuild(archive);
+                            else if (choice == 8) openFlutterPackages(archive);
+                            else if (choice == 9) editDartFile(archive, null);
+                            else if (choice == 10) prepareGitHubBuild(archive);
                             else {
                                 pendingFlutterExport = archive;
                                 flutterExportPicker.launch(info.packageName + ".zip");
                             }
                         }).setNegativeButton("Close", null).show();
+            });
+        });
+    }
+
+    private void openFlutterPackages(File archive) {
+        runWorking("Reading Flutter dependencies…", () -> {
+            String source = FlutterWorkspace.readPubspec(archive);
+            java.util.List<PubspecPackages.Package> packages = PubspecPackages.list(source);
+            main.post(() -> {
+                setWorking(false);
+                if (binding == null || isFinishing() || isDestroyed()) return;
+                String[] labels = new String[packages.size() + 1];
+                labels[0] = "+ Add hosted package";
+                for (int i = 0; i < packages.size(); i++) {
+                    PubspecPackages.Package p = packages.get(i);
+                    labels[i + 1] = p.name + " — " + p.constraint + " (" + p.section + ")"
+                            + (p.editable ? "" : " · protected");
+                }
+                new MaterialAlertDialogBuilder(this).setTitle("Flutter packages")
+                        .setItems(labels, (d, index) -> {
+                            if (index == 0) editFlutterPackage(archive, source, null);
+                            else editFlutterPackage(archive, source, packages.get(index - 1));
+                        }).setNeutralButton("Edit YAML", (d, w) -> editDartFile(archive, null))
+                        .setNegativeButton("Close", null).show();
+            });
+        });
+    }
+
+    private void editFlutterPackage(File archive, String source, PubspecPackages.Package existing) {
+        if (existing != null && !existing.editable) {
+            new MaterialAlertDialogBuilder(this).setTitle(existing.name)
+                    .setMessage("SDK, path, git, override or complex constraints are protected. Use the YAML source editor.")
+                    .setPositiveButton("Edit YAML", (d, w) -> editDartFile(archive, null))
+                    .setNegativeButton("Close", null).show();
+            return;
+        }
+        android.widget.LinearLayout fields = new android.widget.LinearLayout(this);
+        fields.setOrientation(android.widget.LinearLayout.VERTICAL);
+        int pad = (int) (16 * getResources().getDisplayMetrics().density);
+        fields.setPadding(pad, 0, pad, 0);
+        android.widget.EditText name = screenField(fields, "Package name", existing == null ? "" : existing.name);
+        name.setEnabled(existing == null);
+        android.widget.EditText constraint = screenField(fields, "Version constraint (e.g. ^1.2.3)", existing == null ? "" : existing.constraint);
+        android.widget.Spinner section = new android.widget.Spinner(this);
+        String[] sections = {"dependencies", "dev_dependencies"};
+        android.widget.ArrayAdapter<String> adapter = new android.widget.ArrayAdapter<>(this,
+                android.R.layout.simple_spinner_item, sections);
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        section.setAdapter(adapter);
+        section.setSelection(existing != null && "dev_dependencies".equals(existing.section) ? 1 : 0);
+        section.setEnabled(existing == null);
+        fields.addView(section);
+        MaterialAlertDialogBuilder builder = new MaterialAlertDialogBuilder(this)
+                .setTitle(existing == null ? "Add package" : "Edit package")
+                .setMessage("Updates pubspec only. Dependencies download when Flutter pub get runs on the build machine.")
+                .setView(fields).setNegativeButton("Cancel", null).setPositiveButton("Save", null);
+        if (existing != null) builder.setNeutralButton("Remove", (d, w) ->
+                new MaterialAlertDialogBuilder(this).setTitle("Remove " + existing.name + "?")
+                        .setMessage("Existing Dart imports are not changed.")
+                        .setNegativeButton("Cancel", null).setPositiveButton("Remove", (dd, ww) -> {
+                            try {
+                                saveFlutterPackages(archive, source, PubspecPackages.remove(source, existing.section, existing.name));
+                            } catch (java.io.IOException e) {
+                                android.widget.Toast.makeText(this, e.getMessage(), android.widget.Toast.LENGTH_LONG).show();
+                            }
+                        }).show());
+        androidx.appcompat.app.AlertDialog dialog = builder.create();
+        dialog.setOnShowListener(ignored -> dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener(v -> {
+            try {
+                String updated = PubspecPackages.put(source, sections[section.getSelectedItemPosition()],
+                        name.getText().toString().trim(), constraint.getText().toString().trim());
+                dialog.dismiss();
+                saveFlutterPackages(archive, source, updated);
+            } catch (java.io.IOException e) {
+                android.widget.Toast.makeText(this, e.getMessage(), android.widget.Toast.LENGTH_LONG).show();
+            }
+        }));
+        dialog.show();
+    }
+
+    private void saveFlutterPackages(File archive, String original, String updated) {
+        runWorking("Saving dependencies…", () -> {
+            PubspecPackages.save(archive, original, updated);
+            main.post(() -> {
+                setWorking(false);
+                if (binding == null || isFinishing() || isDestroyed()) return;
+                openFlutterPackages(archive);
             });
         });
     }
