@@ -34,6 +34,11 @@ public class GitHubBuildClientTest {
         rejects(() -> GitHubBuildClient.dispatchPayload(false, "main", "../evil.dart", ""));
         rejects(() -> GitHubBuildClient.dispatchPayload(false, "main", "lib/main.dart", "a; command"));
         rejects(() -> new GitHubBuildClient("https://example.com/owner/repo", "token"));
+        check(GitHubBuildClient.rangeTotal("bytes 100-199/200", 100) == 200, "valid resume range");
+        rejects(() -> GitHubBuildClient.rangeTotal("bytes 99-199/200", 100));
+        rejects(() -> GitHubBuildClient.rangeTotal("bytes 100-150/200", 100));
+        rejects(() -> GitHubBuildClient.rangeTotal("bytes 100-200/200", 100));
+        rejects(() -> GitHubBuildClient.rangeTotal(null, 100));
         Path root = Files.createTempDirectory("build-artifact-test");
         try {
             Path input = root.resolve("output.zip"), output = root.resolve("app.apk");
