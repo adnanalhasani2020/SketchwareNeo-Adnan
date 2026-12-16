@@ -648,6 +648,62 @@ public class AndroidStudioImportActivity extends AppCompatActivity {
                 .setPositiveButton("Save", (d, w) -> onSave.accept(input.getText().toString())).show();
     }
 
+    private void editComposerProperties(FlutterWorkspace.ScreenElement element,
+                                          java.util.function.Consumer<FlutterWorkspace.ScreenElement> onSave) {
+        android.widget.LinearLayout fields = new android.widget.LinearLayout(this);
+        fields.setOrientation(android.widget.LinearLayout.VERTICAL);
+        int pad = (int) (16 * getResources().getDisplayMetrics().density);
+        fields.setPadding(pad, 0, pad, 0);
+        boolean text = element.kind != FlutterWorkspace.WidgetKind.SPACER
+                && element.kind != FlutterWorkspace.WidgetKind.DIVIDER;
+        boolean alignable = element.kind == FlutterWorkspace.WidgetKind.TEXT
+                || element.kind == FlutterWorkspace.WidgetKind.BUTTON
+                || element.kind == FlutterWorkspace.WidgetKind.CARD;
+        android.widget.EditText label = screenField(fields, "Text / label", element.label);
+        label.setEnabled(text);
+        android.widget.EditText color = screenField(fields,
+                element.kind == FlutterWorkspace.WidgetKind.DIVIDER ? "Line color (#RRGGBB)" : "Text color (#RRGGBB, blank = theme)",
+                element.color);
+        color.setEnabled(element.kind != FlutterWorkspace.WidgetKind.SPACER);
+        android.widget.EditText size = screenField(fields, "Font size (8–96, 0 = theme)", String.valueOf(element.fontSize));
+        size.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        size.setEnabled(text);
+        android.widget.TextView alignLabel = new android.widget.TextView(this);
+        alignLabel.setText("Alignment");
+        fields.addView(alignLabel);
+        android.widget.Spinner align = new android.widget.Spinner(this);
+        android.widget.ArrayAdapter<String> adapter = new android.widget.ArrayAdapter<>(this,
+                android.R.layout.simple_spinner_item, new String[]{"Full width", "Start", "Center", "End"});
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        align.setAdapter(adapter);
+        align.setSelection(element.alignment.ordinal());
+        align.setEnabled(alignable);
+        fields.addView(align);
+        android.widget.ScrollView scroll = new android.widget.ScrollView(this);
+        scroll.addView(fields);
+        androidx.appcompat.app.AlertDialog dialog = new MaterialAlertDialogBuilder(this)
+                .setTitle(widgetLabel(element.kind) + " properties")
+                .setView(scroll).setNegativeButton("Cancel", null)
+                .setPositiveButton("Save", null).create();
+        dialog.setOnShowListener(ignored -> dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener(v -> {
+            int fontSize;
+            try { fontSize = Integer.parseInt(size.getText().toString().trim()); }
+            catch (NumberFormatException e) { size.setError("Enter a number."); return; }
+            FlutterWorkspace.ScreenElement updated = new FlutterWorkspace.ScreenElement(element.kind,
+                    label.getText().toString(), color.getText().toString(), fontSize,
+                    FlutterWorkspace.ElementAlignment.values()[align.getSelectedItemPosition()]);
+            try {
+                FlutterWorkspace.composeScreenSource("PropertiesPreviewScreen", "", java.util.Collections.singletonList(updated));
+            } catch (java.io.IOException e) {
+                android.widget.Toast.makeText(this, e.getMessage(), android.widget.Toast.LENGTH_LONG).show();
+                return;
+            }
+            dialog.dismiss();
+            onSave.accept(updated);
+        }));
+        dialog.show();
+    }
+
     private void refreshComposerRows(android.widget.LinearLayout rows,
                                      java.util.ArrayList<FlutterWorkspace.ScreenElement> elements) {
         rows.removeAllViews();
@@ -663,13 +719,13 @@ public class AndroidStudioImportActivity extends AppCompatActivity {
             row.setOrientation(android.widget.LinearLayout.HORIZONTAL);
             row.setGravity(android.view.Gravity.CENTER_VERTICAL);
             android.widget.TextView label = new android.widget.TextView(this);
-            label.setText(widgetLabel(element.kind) + (element.label.isEmpty() ? "" : ": " + element.label));
+            label.setText(widgetLabel(element.kind) + (element.label.isEmpty() ? "" : ": " + element.label)
+                    + (element.isStyled() ? " · Styled" : ""));
             label.setMaxLines(2);
             row.addView(label, new android.widget.LinearLayout.LayoutParams(0, -2, 1));
             label.setOnClickListener(v -> {
-                if (element.kind == FlutterWorkspace.WidgetKind.DIVIDER || element.kind == FlutterWorkspace.WidgetKind.SPACER) return;
-                editComposerLabel(element.kind, element.label, value -> {
-                    elements.set(index, new FlutterWorkspace.ScreenElement(element.kind, value));
+                editComposerProperties(element, value -> {
+                    elements.set(index, value);
                     refreshComposerRows(rows, elements);
                 });
             });
