@@ -105,6 +105,35 @@ public class DartLogicTest {
                 paths.sorted(Comparator.reverseOrder()).forEach(p -> { try { Files.deleteIfExists(p); } catch (IOException ignored) {} });
             }
         }
+        List<DartLogic.Block> typed = Arrays.asList(
+            b(DartLogic.Kind.TEXT_PARAMETER, "name", ""),
+            b(DartLogic.Kind.BOOL_PARAMETER, "active", ""),
+            b(DartLogic.Kind.TEXT_VARIABLE, "message", "'مرحبا '"),
+            b(DartLogic.Kind.BOOL_VARIABLE, "allowed", "true"),
+            b(DartLogic.Kind.BOOL_AND, "allowed", "active"),
+            b(DartLogic.Kind.IF_TRUE, "allowed", ""),
+            b(DartLogic.Kind.CONCAT, "message", "name"),
+            b(DartLogic.Kind.ELSE, "", ""),
+            b(DartLogic.Kind.SET, "message", "'It's $5'"),
+            b(DartLogic.Kind.END, "", ""));
+        DartLogic.Program typedProgram = new DartLogic.Program("greet", "message", typed);
+        String typedSource = DartLogic.source(typedProgram);
+        check(typedSource.startsWith("// sketchware-dart-logic-v2: "), "typed metadata");
+        check(typedSource.contains("String greet(String name, bool active)"), "typed parameters and return");
+        check(typedSource.contains("allowed = allowed && active;") && typedSource.contains("if (allowed)"), "boolean blocks");
+        check(typedSource.contains("message = message + name;") && typedSource.contains("message = 'It\\'s \\$5';"), "literal escaping");
+        check(DartLogic.source(DartLogic.parse(typedSource)).equals(typedSource), "typed roundtrip");
+        check(DartLogic.source(DartLogic.parse(source)).equals(source), "v1 unchanged");
+        String boolCode = DartLogic.generate("isAllowed", "allowed", Arrays.asList(
+            b(DartLogic.Kind.BOOL_VARIABLE, "allowed", "false"),
+            b(DartLogic.Kind.BOOL_OR, "allowed", "true"),
+            b(DartLogic.Kind.BOOL_NOT, "allowed", "")));
+        check(boolCode.startsWith("bool isAllowed(") && boolCode.contains("allowed = !allowed;"), "boolean return and negation");
+        rejects("badType", "text", Arrays.asList(b(DartLogic.Kind.TEXT_VARIABLE, "text", "123")));
+        rejects("badType", "text", Arrays.asList(b(DartLogic.Kind.TEXT_VARIABLE, "text", "'hello'"),
+            b(DartLogic.Kind.ADD, "text", "1")));
+        rejects("badType", "flag", Arrays.asList(b(DartLogic.Kind.BOOL_VARIABLE, "flag", "true"),
+            b(DartLogic.Kind.SET, "flag", "'false'")));
         System.out.println("Dart logic tests passed");
     }
 }
