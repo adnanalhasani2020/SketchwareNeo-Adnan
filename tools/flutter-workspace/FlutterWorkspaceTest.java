@@ -127,6 +127,35 @@ public class FlutterWorkspaceTest {
                         new FlutterWorkspace.ScreenElement(FlutterWorkspace.WidgetKind.TEXT, "", "", 1000, FlutterWorkspace.ElementAlignment.STRETCH)));
             } catch (IOException expected) { badFont = true; }
             check(badFont, "invalid font size rejected");
+            List<FlutterWorkspace.ScreenElement> nestedLayout = Arrays.asList(
+                    new FlutterWorkspace.ScreenElement(FlutterWorkspace.WidgetKind.ROW_START, ""),
+                    new FlutterWorkspace.ScreenElement(FlutterWorkspace.WidgetKind.ICON, "home", "#112233", 24, FlutterWorkspace.ElementAlignment.CENTER),
+                    new FlutterWorkspace.ScreenElement(FlutterWorkspace.WidgetKind.COLUMN_START, ""),
+                    new FlutterWorkspace.ScreenElement(FlutterWorkspace.WidgetKind.TEXT, "Details"),
+                    new FlutterWorkspace.ScreenElement(FlutterWorkspace.WidgetKind.BUTTON, "Open"),
+                    new FlutterWorkspace.ScreenElement(FlutterWorkspace.WidgetKind.GROUP_END, ""),
+                    new FlutterWorkspace.ScreenElement(FlutterWorkspace.WidgetKind.GROUP_END, ""),
+                    new FlutterWorkspace.ScreenElement(FlutterWorkspace.WidgetKind.SWITCH, "Enabled"),
+                    new FlutterWorkspace.ScreenElement(FlutterWorkspace.WidgetKind.CHECKBOX, "Accept"));
+            FlutterWorkspace.ScreenDesign nestedDesign = new FlutterWorkspace.ScreenDesign("NestedScreen", "Nested", "", 16, 12, nestedLayout);
+            String nestedSource = FlutterWorkspace.designSource(nestedDesign);
+            check(nestedSource.startsWith("// sketchware-flutter-design-v3: "), "nested metadata version");
+            check(nestedSource.contains("Row(children: [") && nestedSource.contains("Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: ["), "nested Row/Column");
+            check(nestedSource.contains("Icon(Icons.home, color: Color(0xFF112233), size: 24)"), "Material icon style");
+            check(nestedSource.contains("SwitchListTile(") && nestedSource.contains("CheckboxListTile("), "additional widgets");
+            check(nestedSource.contains("onAction!(4)"), "nested callback index");
+            check(FlutterWorkspace.parseDesign(nestedSource).elements.size() == 9, "nested roundtrip");
+            FlutterWorkspace.createDesign(workspace, "lib/screens/nested_screen.dart", nestedDesign);
+            check(FlutterWorkspace.readDesign(workspace, "demo/lib/screens/nested_screen.dart").elements.size() == 9, "nested archive persistence");
+            boolean unmatched = false;
+            try { FlutterWorkspace.composeScreenSource("BadGroupScreen", "", nestedLayout.subList(0, 5)); }
+            catch (IOException expected) { unmatched = true; }
+            check(unmatched, "unclosed group rejected");
+            boolean invalidIcon = false;
+            try { FlutterWorkspace.composeScreenSource("BadIconScreen", "", Collections.singletonList(
+                    new FlutterWorkspace.ScreenElement(FlutterWorkspace.WidgetKind.ICON, "home); unexpected("))); }
+            catch (IOException expected) { invalidIcon = true; }
+            check(invalidIcon, "unrecognized icon rejected");
             byte[] saved = Files.readAllBytes(workspace.toPath());
             boolean duplicate = false;
             try { FlutterWorkspace.createDart(workspace, "lib/screens/home.dart", "overwrite"); }
