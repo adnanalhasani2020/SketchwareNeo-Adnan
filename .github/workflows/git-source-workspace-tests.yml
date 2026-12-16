@@ -28,7 +28,11 @@ jobs:
       - name: Compile and test using JGit
         run: |
           OUT=$(mktemp -d)
-          mvn -q -f tools/flutter-workspace/git-test-pom.xml dependency:build-classpath -Dmdep.outputFile="$OUT/classpath"
+          for attempt in 1 2 3; do
+            if mvn -q -B -f tools/flutter-workspace/git-test-pom.xml org.apache.maven.plugins:maven-dependency-plugin:3.8.1:build-classpath -Dmdep.outputFile="$OUT/classpath"; then break; fi
+            sleep 5
+          done
+          test -s "$OUT/classpath"
           CP=$(cat "$OUT/classpath")
           javac -cp "$CP" -d "$OUT" app/src/main/java/mod/sketchlibx/flutter/FlutterWorkspace.java app/src/main/java/mod/sketchlibx/project/git/GitSourceWorkspace.java tools/flutter-workspace/GitSourceWorkspaceTest.java app/src/main/java/mod/sketchlibx/project/git/GitHubBuildClient.java tools/flutter-workspace/GitHubBuildClientTest.java
           java -cp "$OUT:$CP" GitSourceWorkspaceTest
