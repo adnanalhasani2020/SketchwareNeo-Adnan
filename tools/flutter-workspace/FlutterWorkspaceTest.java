@@ -102,6 +102,31 @@ public class FlutterWorkspaceTest {
             try { FlutterWorkspace.designSource(new FlutterWorkspace.ScreenDesign("HomeScreen", "", "#nope", 16, 12, layout)); }
             catch (IOException expected) { invalidColor = true; }
             check(invalidColor, "invalid background rejected");
+            check(styled.startsWith("// sketchware-flutter-design-v1: "), "legacy format remains stable");
+            FlutterWorkspace.ScreenElement styledText = new FlutterWorkspace.ScreenElement(
+                    FlutterWorkspace.WidgetKind.TEXT, "Title", "#aabbcc", 22, FlutterWorkspace.ElementAlignment.CENTER);
+            FlutterWorkspace.ScreenElement styledInput = new FlutterWorkspace.ScreenElement(
+                    FlutterWorkspace.WidgetKind.INPUT, "Phone", "#112233", 18, FlutterWorkspace.ElementAlignment.STRETCH);
+            FlutterWorkspace.ScreenElement styledDivider = new FlutterWorkspace.ScreenElement(
+                    FlutterWorkspace.WidgetKind.DIVIDER, "", "#445566", 0, FlutterWorkspace.ElementAlignment.STRETCH);
+            FlutterWorkspace.ScreenDesign advanced = new FlutterWorkspace.ScreenDesign("ComposedScreen", "New title", "", 16, 12,
+                    Arrays.asList(styledText, styledInput, styledDivider));
+            String advancedSource = FlutterWorkspace.designSource(advanced);
+            check(advancedSource.startsWith("// sketchware-flutter-design-v2: "), "styled design version");
+            check(advancedSource.contains("Align(alignment: AlignmentDirectional.center, child: Text('Title', style: const TextStyle(color: Color(0xFFAABBCC), fontSize: 22, ))"), "styled text generation");
+            check(advancedSource.contains("TextField(style: const TextStyle(color: Color(0xFF112233), fontSize: 18, ), decoration:"), "input text style generation");
+            check(advancedSource.contains("const Divider(color: Color(0xFF445566))"), "divider color generation");
+            FlutterWorkspace.ScreenDesign reopened = FlutterWorkspace.parseDesign(advancedSource);
+            check(reopened.elements.get(0).fontSize == 22 && reopened.elements.get(0).color.equals("#AABBCC")
+                    && reopened.elements.get(0).alignment == FlutterWorkspace.ElementAlignment.CENTER, "style metadata retained");
+            FlutterWorkspace.saveDesign(workspace, designPath, FlutterWorkspace.readDesign(workspace, designPath), advanced);
+            check(FlutterWorkspace.readDart(workspace, designPath).equals(advancedSource), "legacy design upgrade");
+            boolean badFont = false;
+            try {
+                FlutterWorkspace.composeScreenSource("BadFontScreen", "", Collections.singletonList(
+                        new FlutterWorkspace.ScreenElement(FlutterWorkspace.WidgetKind.TEXT, "", "", 1000, FlutterWorkspace.ElementAlignment.STRETCH)));
+            } catch (IOException expected) { badFont = true; }
+            check(badFont, "invalid font size rejected");
             byte[] saved = Files.readAllBytes(workspace.toPath());
             boolean duplicate = false;
             try { FlutterWorkspace.createDart(workspace, "lib/screens/home.dart", "overwrite"); }
