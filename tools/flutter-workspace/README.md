@@ -18,6 +18,9 @@ Use **Prepare GitHub APK build** to add a manual GitHub Actions workflow to the 
 ## Material screen generator
 **Create Material screen** writes a new independent StatelessWidget under lib/. It does not overwrite existing files or change main.dart/navigation. Import the generated Dart file and use the widget as a route or home screen yourself. The optional button takes an onPressed callback; without one it is disabled. The screen generator is a form, not a live Flutter preview or drag-and-drop editor.
 
+## Ordered widget composer
+**Compose Flutter screen** adds Text, Button, TextField, Card, Divider and Spacer items to an ordered list. Tap text to edit, use arrows to reorder, or remove an item. Generate a separate scrollable Dart widget under lib/. Buttons use an optional indexed onAction callback; they are disabled if no callback is supplied. This is a list-based composer, not an interactive Flutter runtime or drag-and-drop canvas. Existing entry points and files are unchanged.
+
 ## Not implemented
 - Flutter/Dart SDK installation, pub get, analyzer/LSP, run, hot reload or local APK/AAB/Web build.
 - Drag-and-drop Flutter widget editor, reverse conversion of arbitrary Dart to blocks, project creation from templates, removing or renaming source files, full YAML validation and automatic dependency resolution.
