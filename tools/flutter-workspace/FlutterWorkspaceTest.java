@@ -61,6 +61,24 @@ public class FlutterWorkspaceTest {
             try { FlutterWorkspace.materialScreenSource("Scaffold", "Title", "Body", ""); }
             catch (IOException expected) { badClass = true; }
             check(badClass, "conflicting class name rejected");
+            List<FlutterWorkspace.ScreenElement> layout = Arrays.asList(
+                    new FlutterWorkspace.ScreenElement(FlutterWorkspace.WidgetKind.TEXT, "Welcome"),
+                    new FlutterWorkspace.ScreenElement(FlutterWorkspace.WidgetKind.INPUT, "Phone"),
+                    new FlutterWorkspace.ScreenElement(FlutterWorkspace.WidgetKind.CARD, "Details"),
+                    new FlutterWorkspace.ScreenElement(FlutterWorkspace.WidgetKind.DIVIDER, ""),
+                    new FlutterWorkspace.ScreenElement(FlutterWorkspace.WidgetKind.SPACER, ""),
+                    new FlutterWorkspace.ScreenElement(FlutterWorkspace.WidgetKind.BUTTON, "Save"));
+            FlutterWorkspace.createComposedScreen(workspace, "lib/screens/composed_screen.dart", "ComposedScreen", "Home", layout);
+            String composed = FlutterWorkspace.readDart(workspace, "demo/lib/screens/composed_screen.dart");
+            check(composed.contains("ListView(") && composed.contains("TextField(")
+                    && composed.contains("Card(") && composed.contains("Divider()"), "composed widget types");
+            check(composed.indexOf("Text('Welcome')") < composed.indexOf("TextField(")
+                    && composed.indexOf("TextField(") < composed.indexOf("FilledButton("), "widget order retained");
+            check(composed.contains("onAction!(5)"), "button callback index");
+            boolean emptyLayout = false;
+            try { FlutterWorkspace.composeScreenSource("EmptyScreen", "", Collections.emptyList()); }
+            catch (IOException expected) { emptyLayout = true; }
+            check(emptyLayout, "empty layout rejected");
             byte[] saved = Files.readAllBytes(workspace.toPath());
             boolean duplicate = false;
             try { FlutterWorkspace.createDart(workspace, "lib/screens/home.dart", "overwrite"); }
