@@ -157,7 +157,8 @@ public final class GitSourceWorkspace {
             DirCache index = git.getRepository().readDirCache();
             for (int i = 0; i < index.getEntryCount(); i++) {
                 String path = index.getEntry(i).getPathString();
-                if (!supported(path)) continue;
+                FileMode mode = index.getEntry(i).getFileMode();
+                if ((!FileMode.REGULAR_FILE.equals(mode) && !FileMode.EXECUTABLE_FILE.equals(mode)) || !supported(path)) continue;
                 try {
                     Path file = safePath(directory, path);
                     if (Files.isRegularFile(file) && Files.size(file) <= MAX_TEXT) files.add(path);
@@ -168,7 +169,11 @@ public final class GitSourceWorkspace {
     }
     public static String read(File directory, String relative) throws Exception {
         if (!sourceFiles(directory).contains(relative)) throw new IOException("Choose a tracked supported text file.");
-        return new String(Files.readAllBytes(safePath(directory, relative)), StandardCharsets.UTF_8);
+        byte[] bytes = Files.readAllBytes(safePath(directory, relative));
+        if (bytes.length > MAX_TEXT) throw new IOException("Text file exceeds 1 MB.");
+        String text = StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString();
+        if (text.indexOf(0) >= 0) throw new IOException("Binary source is not editable.");
+        return text;
     }
     public static void save(File directory, String relative, String original, String changed) throws Exception {
         if (!read(directory, relative).equals(original)) throw new IOException("Source changed. Reopen before saving.");
@@ -178,6 +183,8 @@ public final class GitSourceWorkspace {
         Path temp = Files.createTempFile(path.getParent(), ".sketchware-", ".tmp");
         try {
             Files.write(temp, bytes);
+            try { Files.setPosixFilePermissions(temp, Files.getPosixFilePermissions(path)); }
+            catch (UnsupportedOperationException ignored) { }
             Files.move(temp, path, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
         } finally { Files.deleteIfExists(temp); }
     }
@@ -215,15 +222,21 @@ public final class GitSourceWorkspace {
                   - uses: actions/checkout@v4
                     with:
                       persist-credentials: false
-                  - name: Build Python Android APK using Buildozer
+                  - name: Check Python project
                     run: |
                       test -f buildozer.spec
                       test -f main.py
-                      docker run --rm --volume "$PWD:/home/user/hostcwd" ghcr.io/kivy/buildozer:latest android debug
+                  - name: Build Python Android APK using Buildozer
+                    uses: ArtemSBulgakov/buildozer-action@v1
+                    id: buildozer
+                    with:
+                      workdir: .
+                      buildozer_version: stable
+                      command: buildozer android debug
                   - uses: actions/upload-artifact@v4
                     with:
                       name: python-debug-apk
-                      path: bin/*.apk
+                      path: ${{ steps.buildozer.outputs.filename }}
                       if-no-files-found: error
                       retention-days: 7
             """;
