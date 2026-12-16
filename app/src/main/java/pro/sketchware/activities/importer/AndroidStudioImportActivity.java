@@ -558,7 +558,7 @@ public class AndroidStudioImportActivity extends AppCompatActivity {
                                 .setTitle("Git project actions")
                                 .setItems(new String[]{"Edit tracked source", "Pull updates (fast-forward only)",
                                         "Commit local changes", "Push commits", "Prepare Flutter APK build",
-                                        "Prepare Python Android APK build", "Start or monitor GitHub build", "Flutter screen designer", "Open GitHub Actions"}, (dd, choice) -> {
+                                        "Prepare Python Android APK build", "Start or monitor GitHub build", "Flutter screen designer", "Generate Flutter navigation", "Open GitHub Actions"}, (dd, choice) -> {
                                     if (choice == 0) chooseGitSourceFile(repo);
                                     else if (choice == 1) syncGitSource(repo, false, status);
                                     else if (choice == 2) commitGitSource(repo, status);
@@ -566,6 +566,7 @@ public class AndroidStudioImportActivity extends AppCompatActivity {
                                     else if (choice == 4 || choice == 5) prepareGitSourceBuild(repo, choice == 5);
                                     else if (choice == 6) chooseGitBuildLanguage(repo);
                                     else if (choice == 7) openGitFlutterDesigner(repo);
+                                    else if (choice == 8) configureFlutterRoutes(repo, true);
                                     else {
                                         String address = status.split("\n", 2)[0];
                                         if (address.endsWith(".git")) address = address.substring(0, address.length() - 4);
@@ -1179,8 +1180,13 @@ public class AndroidStudioImportActivity extends AppCompatActivity {
     }
 
     private void configureFlutterRoutes(File archive) {
+        configureFlutterRoutes(archive, false);
+    }
+
+    private void configureFlutterRoutes(File archive, boolean gitCheckout) {
         runWorking("Finding generated screens…", () -> {
-            java.util.Map<String, FlutterWorkspace.ScreenDesign> screens = FlutterWorkspace.findRouteScreens(archive);
+            java.util.Map<String, FlutterWorkspace.ScreenDesign> screens = gitCheckout
+                    ? GitSourceWorkspace.routeScreens(archive) : FlutterWorkspace.findRouteScreens(archive);
             main.post(() -> {
                 setWorking(false);
                 if (binding == null || isFinishing() || isDestroyed()) return;
@@ -1188,12 +1194,12 @@ public class AndroidStudioImportActivity extends AppCompatActivity {
                     android.widget.Toast.makeText(this, "Create a composed screen first.", android.widget.Toast.LENGTH_LONG).show();
                     return;
                 }
-                showFlutterRouteEditor(archive, screens);
+                showFlutterRouteEditor(archive, screens, gitCheckout);
             });
         });
     }
 
-    private void showFlutterRouteEditor(File archive, java.util.Map<String, FlutterWorkspace.ScreenDesign> screens) {
+    private void showFlutterRouteEditor(File archive, java.util.Map<String, FlutterWorkspace.ScreenDesign> screens, boolean gitCheckout) {
         android.widget.LinearLayout fields = new android.widget.LinearLayout(this);
         fields.setOrientation(android.widget.LinearLayout.VERTICAL);
         int pad = (int) (16 * getResources().getDisplayMetrics().density);
@@ -1266,6 +1272,18 @@ public class AndroidStudioImportActivity extends AppCompatActivity {
             String selectedHome = homeRoute;
             dialog.dismiss();
             runWorking("Generating Flutter app entry…", () -> {
+                if (gitCheckout) {
+                    GitSourceWorkspace.createRouteEntry(archive, target, routes, selectedHome);
+                    main.post(() -> {
+                        setWorking(false);
+                        if (binding == null || isFinishing() || isDestroyed()) return;
+                        new MaterialAlertDialogBuilder(this).setTitle("Navigation generated")
+                                .setMessage(target + " is staged in Git. Commit and push it, then select this entry point in Flutter GitHub build. Original main.dart is unchanged.")
+                                .setPositiveButton("Git workspace", (d, w) -> openGitSource(archive))
+                                .setNegativeButton("Close", null).show();
+                    });
+                    return;
+                }
                 FlutterWorkspace.createRouteEntry(archive, target, routes, selectedHome);
                 FlutterWorkspace.Report info = FlutterWorkspace.inspect(archive);
                 main.post(() -> {
