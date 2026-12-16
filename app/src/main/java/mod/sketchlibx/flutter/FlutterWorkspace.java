@@ -702,6 +702,11 @@ public final class FlutterWorkspace {
                     required: false
                     type: string
                     default: ''
+                  entry_point:
+                    description: Dart entry point under lib/
+                    required: true
+                    type: string
+                    default: lib/main.dart
             permissions:
               contents: read
             jobs:
@@ -721,7 +726,15 @@ public final class FlutterWorkspace {
                       channel: stable
                       flutter-version: ${{ inputs.flutter_version }}
                   - run: flutter pub get
-                  - run: flutter build apk --debug
+                  - name: Build selected Dart entry
+                    env:
+                      ENTRY_POINT: ${{ inputs.entry_point }}
+                    run: |
+                      if [[ ! "$ENTRY_POINT" =~ ^lib/([a-z][a-z0-9_]*/)*[a-z][a-z0-9_]*[.]dart$ ]] || [[ ! -f "$ENTRY_POINT" ]]; then
+                        echo "Invalid or missing Dart entry point" >&2
+                        exit 1
+                      fi
+                      flutter build apk --debug --target "$ENTRY_POINT"
                   - uses: actions/upload-artifact@v4
                     with:
                       name: flutter-debug-apk
