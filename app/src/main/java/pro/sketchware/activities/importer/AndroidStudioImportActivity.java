@@ -546,7 +546,7 @@ public class AndroidStudioImportActivity extends AppCompatActivity {
         path.setEnabled(existingPath == null);
         android.widget.EditText name = screenField(fields, "Function name", original == null ? "calculate" : original.name);
         name.setEnabled(original == null);
-        android.widget.EditText result = screenField(fields, "Return variable or number", original == null ? "total" : original.result);
+        android.widget.EditText result = screenField(fields, "Return variable or literal", original == null ? "total" : original.result);
         java.util.List<DartLogic.Block> blocks = new java.util.ArrayList<>();
         if (original != null) blocks.addAll(original.blocks);
         else {
@@ -575,7 +575,7 @@ public class AndroidStudioImportActivity extends AppCompatActivity {
         scroll.addView(fields);
         androidx.appcompat.app.AlertDialog dialog = new MaterialAlertDialogBuilder(this)
                 .setTitle("Compose Dart logic")
-                .setMessage("Numeric function builder. Parameters first; variables outside groups. Use Else and End to close conditions and End for Repeat. Generates a standalone Dart function.")
+                .setMessage("Typed function builder: numbers, text and booleans. Parameters first; variables outside groups. Put text literals in single quotes. Close conditions and loops with End.")
                 .setView(scroll).setNegativeButton("Cancel", null).setPositiveButton("Generate", null).create();
         dialog.setOnShowListener(ignored -> dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener(v -> {
             String relative = path.getText().toString().trim();
@@ -616,7 +616,8 @@ public class AndroidStudioImportActivity extends AppCompatActivity {
         DartLogic.Kind[] kinds = DartLogic.Kind.values();
         String[] labels = {"Parameter", "Declare variable", "Set variable", "Add", "Subtract", "Multiply",
                 "If greater", "If equal", "Else", "Repeat", "End", "Divide", "Remainder",
-                "If less", "If not equal", "If at least", "If at most"};
+                "If less", "If not equal", "If at least", "If at most", "Text parameter", "Boolean parameter",
+                "Text variable", "Boolean variable", "Join text", "Boolean AND", "Boolean OR", "Boolean NOT", "If true"};
         android.widget.ArrayAdapter<String> adapter = new android.widget.ArrayAdapter<>(this,
                 android.R.layout.simple_spinner_item, labels);
         adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
@@ -632,22 +633,33 @@ public class AndroidStudioImportActivity extends AppCompatActivity {
             @Override public void onItemSelected(android.widget.AdapterView<?> parent, android.view.View view, int position, long id) {
                 DartLogic.Kind kind = kinds[position];
                 target.setEnabled(kind != DartLogic.Kind.REPEAT && kind != DartLogic.Kind.ELSE && kind != DartLogic.Kind.END);
-                value.setEnabled(kind != DartLogic.Kind.PARAMETER && kind != DartLogic.Kind.ELSE && kind != DartLogic.Kind.END);
+                value.setEnabled(!logicNoValue(kind));
                 help.setText(kind == DartLogic.Kind.REPEAT ? "Repeat: whole number 0–1000 in Value."
-                        : DartLogic.isCondition(kind) ? "Compare two numbers or declared variables."
-                        : kind == DartLogic.Kind.PARAMETER ? "Declare numeric arguments before all other blocks."
+                        : kind == DartLogic.Kind.IF_TRUE ? "Use true, false or a boolean variable in the first field."
+                        : kind == DartLogic.Kind.BOOL_NOT ? "Enter a boolean variable to invert."
+                        : DartLogic.isCondition(kind) ? "Compare same-type operands; ordered comparisons require numbers."
+                        : kind == DartLogic.Kind.PARAMETER || kind == DartLogic.Kind.TEXT_PARAMETER || kind == DartLogic.Kind.BOOL_PARAMETER
+                        ? "Declare typed arguments before all other blocks."
                         : kind == DartLogic.Kind.ELSE || kind == DartLogic.Kind.END ? "No operands needed."
-                        : "Use a declared variable name and a number or variable as the value.");
+                        : kind == DartLogic.Kind.TEXT_VARIABLE || kind == DartLogic.Kind.CONCAT ? "Use text in single quotes, for example 'Hello', or a text variable."
+                        : kind == DartLogic.Kind.BOOL_VARIABLE || kind == DartLogic.Kind.BOOL_AND || kind == DartLogic.Kind.BOOL_OR
+                        ? "Use true, false or a boolean variable."
+                        : "Use a declared variable name and a matching literal or variable.");
             }
         });
         new MaterialAlertDialogBuilder(this).setTitle("Dart logic block").setView(fields)
                 .setNegativeButton("Cancel", null).setPositiveButton("Save", (d, w) -> {
                     DartLogic.Kind kind = kinds[type.getSelectedItemPosition()];
                     boolean noTarget = kind == DartLogic.Kind.REPEAT || kind == DartLogic.Kind.ELSE || kind == DartLogic.Kind.END;
-                    boolean noValue = kind == DartLogic.Kind.PARAMETER || kind == DartLogic.Kind.ELSE || kind == DartLogic.Kind.END;
+                    boolean noValue = logicNoValue(kind);
                     onSave.accept(new DartLogic.Block(kind, noTarget ? "" : target.getText().toString(),
                             noValue ? "" : value.getText().toString()));
                 }).show();
+    }
+
+    private boolean logicNoValue(DartLogic.Kind kind) {
+        return kind == DartLogic.Kind.PARAMETER || kind == DartLogic.Kind.TEXT_PARAMETER || kind == DartLogic.Kind.BOOL_PARAMETER
+                || kind == DartLogic.Kind.ELSE || kind == DartLogic.Kind.END || kind == DartLogic.Kind.BOOL_NOT || kind == DartLogic.Kind.IF_TRUE;
     }
 
     private void renderDartBlocks(android.widget.LinearLayout rows, java.util.List<DartLogic.Block> blocks) {
