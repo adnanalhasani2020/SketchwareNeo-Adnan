@@ -156,6 +156,22 @@ public class FlutterWorkspaceTest {
                     new FlutterWorkspace.ScreenElement(FlutterWorkspace.WidgetKind.ICON, "home); unexpected("))); }
             catch (IOException expected) { invalidIcon = true; }
             check(invalidIcon, "unrecognized icon rejected");
+            List<FlutterWorkspace.ScreenElement> form = Arrays.asList(
+                    new FlutterWorkspace.ScreenElement(FlutterWorkspace.WidgetKind.INPUT, "Name"),
+                    new FlutterWorkspace.ScreenElement(FlutterWorkspace.WidgetKind.SWITCH, "Notifications"),
+                    new FlutterWorkspace.ScreenElement(FlutterWorkspace.WidgetKind.CHECKBOX, "Accept"),
+                    new FlutterWorkspace.ScreenElement(FlutterWorkspace.WidgetKind.BUTTON, "Save"));
+            FlutterWorkspace.ScreenDesign interactiveDesign = new FlutterWorkspace.ScreenDesign("FormScreen", "Form", "", 16, 12, form, true);
+            String interactiveCode = FlutterWorkspace.designSource(interactiveDesign);
+            check(interactiveCode.startsWith("// sketchware-flutter-design-v4: "), "interactive metadata");
+            check(interactiveCode.contains("class FormScreen extends StatefulWidget"), "stateful widget");
+            check(interactiveCode.contains("TextFormField(key: const ValueKey(0), initialValue: _inputs[0], onChanged: (value) => _inputs[0] = value"), "retained text input");
+            check(interactiveCode.contains("_toggles[1] = value;") && interactiveCode.contains("_toggles[2] = value ?? false;"), "toggle state");
+            check(interactiveCode.contains("_handleAction(3)") && interactiveCode.contains("Map<int, String>.unmodifiable(_inputs)"), "submit callback with immutable state");
+            check(FlutterWorkspace.parseDesign(interactiveCode).interactive, "interactive design roundtrip");
+            check(!FlutterWorkspace.parseDesign(nestedSource).interactive, "v3 unchanged");
+            FlutterWorkspace.createDesign(workspace, "lib/screens/form_screen.dart", interactiveDesign);
+            check(FlutterWorkspace.readDesign(workspace, "demo/lib/screens/form_screen.dart").interactive, "interactive persistence");
             byte[] saved = Files.readAllBytes(workspace.toPath());
             boolean duplicate = false;
             try { FlutterWorkspace.createDart(workspace, "lib/screens/home.dart", "overwrite"); }
