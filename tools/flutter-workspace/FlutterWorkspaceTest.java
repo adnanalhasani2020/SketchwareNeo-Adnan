@@ -42,6 +42,27 @@ public class FlutterWorkspaceTest {
                 }
                 check(z.getEntry("demo/android/app/build.gradle") != null, "Android Gradle preserved");
             }
+            check(FlutterWorkspace.inspect(workspace).packageName.equals("demo"), "package name");
+            check(FlutterWorkspace.readPubspec(workspace).equals(pubspec), "read pubspec");
+            String updated = pubspec + "  http: ^1.0.0\n";
+            FlutterWorkspace.writePubspec(workspace, updated);
+            check(FlutterWorkspace.readPubspec(workspace).equals(updated), "dependency edit");
+            FlutterWorkspace.createDart(workspace, "lib/screens/home.dart", "class Home {}");
+            check(FlutterWorkspace.readDart(workspace, "demo/lib/screens/home.dart").equals("class Home {}"), "create nested Dart file");
+            byte[] saved = Files.readAllBytes(workspace.toPath());
+            boolean duplicate = false;
+            try { FlutterWorkspace.createDart(workspace, "lib/screens/home.dart", "overwrite"); }
+            catch (IOException expected) { duplicate = true; }
+            check(duplicate, "duplicate source rejected");
+            boolean badPath = false;
+            try { FlutterWorkspace.createDart(workspace, "lib/../escape.dart", "bad"); }
+            catch (IOException expected) { badPath = true; }
+            check(badPath, "unsafe source path rejected");
+            boolean badPubspec = false;
+            try { FlutterWorkspace.writePubspec(workspace, "name: demo"); }
+            catch (IOException expected) { badPubspec = true; }
+            check(badPubspec, "Flutter SDK dependency protected");
+            check(Arrays.equals(saved, Files.readAllBytes(workspace.toPath())), "failed edits preserve archive");
             check(FlutterWorkspace.list(workspace.getParentFile()).size() == 1, "workspace list");
             File android = zip(temp, "android.zip", Map.of("app/src/main/AndroidManifest.xml", "<manifest/>"));
             check(FlutterWorkspace.inspect(android) == null, "native project routing");
