@@ -1,4 +1,5 @@
 import mod.sketchlibx.project.git.GitSourceWorkspace;
+import mod.sketchlibx.flutter.FlutterWorkspace;
 import org.eclipse.jgit.api.Git;
 import java.io.*;
 import java.nio.file.*;
@@ -25,7 +26,7 @@ public class GitSourceWorkspaceTest {
                 Files.writeString(root.resolve("buildozer.spec"), "[app]\ntitle = Test\n");
                 Files.createDirectories(root.resolve("lib"));
                 Files.writeString(root.resolve("lib/main.dart"), "void main() {}\n");
-                Files.writeString(root.resolve("pubspec.yaml"), "name: demo\n");
+                Files.writeString(root.resolve("pubspec.yaml"), "name: demo\ndependencies:\n  flutter:\n    sdk: flutter\n");
                 Files.createDirectories(root.resolve("android/app"));
                 Files.writeString(root.resolve("android/app/build.gradle"), "android {}\n");
                 git.add().addFilepattern(".").call();
@@ -44,6 +45,23 @@ public class GitSourceWorkspaceTest {
             check(Files.readString(root.resolve(GitSourceWorkspace.PYTHON_WORKFLOW)).contains("buildozer android debug"), "Python template");
             check(Files.readString(root.resolve(GitSourceWorkspace.FLUTTER_WORKFLOW)).contains("flutter build apk --debug"), "Flutter template");
             reject(() -> GitSourceWorkspace.prepareBuild(dir, false));
+            FlutterWorkspace.ScreenDesign design = new FlutterWorkspace.ScreenDesign("HomeScreen", "Home", "", 16, 8,
+                    Collections.singletonList(new FlutterWorkspace.ScreenElement(FlutterWorkspace.WidgetKind.TEXT, "Hello")));
+            String screen = "lib/screens/home_screen.dart";
+            GitSourceWorkspace.createDesign(dir, screen, design);
+            check(GitSourceWorkspace.designFiles(dir).equals(Collections.singletonList(screen)), "discover generated design");
+            check(GitSourceWorkspace.readDesign(dir, screen).title.equals("Home"), "read design");
+            reject(() -> GitSourceWorkspace.createDesign(dir, screen, design));
+            reject(() -> GitSourceWorkspace.createDesign(dir, "lib/main.dart", design));
+            FlutterWorkspace.ScreenDesign updated = new FlutterWorkspace.ScreenDesign("HomeScreen", "Updated", "", 16, 8, design.elements);
+            GitSourceWorkspace.saveDesign(dir, screen, design, updated);
+            check(GitSourceWorkspace.readDesign(dir, screen).title.equals("Updated"), "save generated design");
+            reject(() -> GitSourceWorkspace.saveDesign(dir, screen, design, updated));
+            String source = GitSourceWorkspace.read(dir, screen);
+            GitSourceWorkspace.save(dir, screen, source, source + "// manual edit\n");
+            check(GitSourceWorkspace.designFiles(dir).isEmpty(), "exclude manually edited design");
+            reject(() -> GitSourceWorkspace.readDesign(dir, screen));
+            check(GitSourceWorkspace.read(dir, "lib/main.dart").equals("void main() {}\n"), "original main untouched");
             String commit = GitSourceWorkspace.commit(dir, "Edit and prepare builds", "Test", "test@example.com");
             check(commit.matches("[a-f0-9]{40}"), "commit hash");
             check(GitSourceWorkspace.describe(dir).contains("Working tree clean"), "committed changes clean");
