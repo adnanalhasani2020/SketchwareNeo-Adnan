@@ -21,6 +21,9 @@ Use **Prepare GitHub APK build** to add a manual GitHub Actions workflow to the 
 ## Ordered widget composer
 **Compose Flutter screen** adds Text, Button, TextField, Card, Divider and Spacer items to an ordered list. Tap text to edit, use arrows to reorder, or remove an item. Generate a separate scrollable Dart widget under lib/. Buttons use an optional indexed onAction callback; they are disabled if no callback is supplied. This is a list-based composer, not an interactive Flutter runtime or drag-and-drop canvas. Existing entry points and files are unchanged.
 
+## Reopenable screen designs
+New composed screens include versioned design metadata in a Dart comment. Choose **Reopen composed screen** and select the generated Dart file to edit its widgets, app-bar title, background color, screen padding and widget spacing. Reopening is only supported for unchanged files produced with this metadata; the designer refuses manually edited or stale source instead of overwriting it. Older screens and arbitrary imported Dart remain editable as code only. Background is optional #RRGGBB, padding and spacing range from 0 to 64 logical pixels. Export retains the metadata.
+
 ## Not implemented
 - Flutter/Dart SDK installation, pub get, analyzer/LSP, run, hot reload or local APK/AAB/Web build.
 - Drag-and-drop Flutter widget editor, reverse conversion of arbitrary Dart to blocks, project creation from templates, removing or renaming source files, full YAML validation and automatic dependency resolution.
