@@ -212,9 +212,15 @@ public final class FlutterWorkspace {
     public static final class ScreenDesign {
         public final String className, title, background;
         public final int padding, spacing;
+        public final boolean interactive;
         public final List<ScreenElement> elements;
         public ScreenDesign(String className, String title, String background, int padding, int spacing,
                             List<ScreenElement> elements) {
+            this(className, title, background, padding, spacing, elements, false);
+        }
+        public ScreenDesign(String className, String title, String background, int padding, int spacing,
+                            List<ScreenElement> elements, boolean interactive) {
+            this.interactive = interactive;
             this.className = className;
             this.title = title == null ? "" : title;
             this.background = background == null ? "" : background.trim().toUpperCase(Locale.ROOT);
@@ -227,6 +233,7 @@ public final class FlutterWorkspace {
     private static final String DESIGN_HEADER = "// sketchware-flutter-design-v1: ";
     private static final String DESIGN_HEADER_V2 = "// sketchware-flutter-design-v2: ";
     private static final String DESIGN_HEADER_V3 = "// sketchware-flutter-design-v3: ";
+    private static final String DESIGN_HEADER_V4 = "// sketchware-flutter-design-v4: ";
     public static String designSource(ScreenDesign design) throws IOException {
         if (design.padding < 0 || design.padding > 64 || design.spacing < 0 || design.spacing > 64)
             throw new IOException("Padding and spacing must be 0–64.");
@@ -234,9 +241,9 @@ public final class FlutterWorkspace {
             throw new IOException("Use a background color such as #FFFFFF, or leave blank.");
         if (design.title.length() > 8192) throw new IOException("Title is too long.");
         if (Arrays.asList("Color", "Colors").contains(design.className)) throw new IOException("Choose a different screen class name.");
-        String source = composeScreenSource(design.className, design.title, design.elements, design.padding, design.spacing, design.background);
+        String source = composeScreenSource(design.className, design.title, design.elements, design.padding, design.spacing, design.background, design.interactive);
         boolean nested = design.elements.stream().anyMatch(e -> e.kind.ordinal() >= WidgetKind.ROW_START.ordinal());
-        boolean styled = nested || design.elements.stream().anyMatch(ScreenElement::isStyled);
+        boolean styled = design.interactive || nested || design.elements.stream().anyMatch(ScreenElement::isStyled);
         ByteArrayOutputStream buffer = new ByteArrayOutputStream();
         try (DataOutputStream out = new DataOutputStream(buffer)) {
             out.writeUTF(design.className);
@@ -255,13 +262,14 @@ public final class FlutterWorkspace {
                 }
             }
         }
-        return (nested ? DESIGN_HEADER_V3 : styled ? DESIGN_HEADER_V2 : DESIGN_HEADER) + Base64.getEncoder().encodeToString(buffer.toByteArray()) + "\n" + source;
+        return (design.interactive ? DESIGN_HEADER_V4 : nested ? DESIGN_HEADER_V3 : styled ? DESIGN_HEADER_V2 : DESIGN_HEADER) + Base64.getEncoder().encodeToString(buffer.toByteArray()) + "\n" + source;
     }
     /** Only regenerate unchanged files produced by this version of the designer. */
     public static ScreenDesign parseDesign(String source) throws IOException {
+        boolean interactive = source.startsWith(DESIGN_HEADER_V4);
         boolean nested = source.startsWith(DESIGN_HEADER_V3);
-        boolean styled = nested || source.startsWith(DESIGN_HEADER_V2);
-        String header = nested ? DESIGN_HEADER_V3 : styled ? DESIGN_HEADER_V2 : DESIGN_HEADER;
+        boolean styled = interactive || nested || source.startsWith(DESIGN_HEADER_V2);
+        String header = interactive ? DESIGN_HEADER_V4 : nested ? DESIGN_HEADER_V3 : styled ? DESIGN_HEADER_V2 : DESIGN_HEADER;
         if (!source.startsWith(header)) throw new IOException("This Dart file has no editable Sketchware design.");
         if (source.length() > MAX_TEXT) throw new IOException("Design file too large.");
         int newline = source.indexOf('\n');
@@ -280,7 +288,7 @@ public final class FlutterWorkspace {
                         ElementAlignment.valueOf(in.readUTF())) : new ScreenElement(kind, label));
             }
             if (in.read() != -1) throw new IOException("Unexpected design data.");
-            design = new ScreenDesign(name, title, background, padding, spacing, elements);
+            design = new ScreenDesign(name, title, background, padding, spacing, elements, interactive);
         } catch (IllegalArgumentException e) {
             throw new IOException("Invalid design metadata.", e);
         }
@@ -302,10 +310,10 @@ public final class FlutterWorkspace {
 
     /** Generate an ordered, scrollable screen. Button actions are supplied by the caller. */
     public static String composeScreenSource(String className, String title, List<ScreenElement> elements) throws IOException {
-        return composeScreenSource(className, title, elements, 16, 12, "");
+        return composeScreenSource(className, title, elements, 16, 12, "", false);
     }
     private static String composeScreenSource(String className, String title, List<ScreenElement> elements,
-                                              int padding, int spacing, String background) throws IOException {
+                                              int padding, int spacing, String background, boolean interactive) throws IOException {
         materialScreenSource(className, title, "", ""); // reuse identifier validation
         if (Arrays.asList("TextField", "InputDecoration", "Divider", "Card", "ListView",
                 "CrossAxisAlignment", "SafeArea", "OutlineInputBorder").contains(className))
@@ -320,13 +328,36 @@ public final class FlutterWorkspace {
         if (structured && Arrays.asList("Row", "Column", "Expanded", "Icon", "Icons", "SwitchListTile",
                 "CheckboxListTile", "MainAxisAlignment").contains(className))
             throw new IOException("Choose a different screen class name.");
+        if (interactive && Arrays.asList("State", "TextFormField", "Map", "ValueKey", "TextEditingController",
+                "SnackBar", "ScaffoldMessenger").contains(className))
+            throw new IOException("Choose a different screen class name.");
         StringBuilder dart = new StringBuilder("import 'package:flutter/material.dart';\n\n");
-        dart.append("class ").append(className).append(" extends StatelessWidget {\n");
+        dart.append("class ").append(className).append(interactive ? " extends StatefulWidget {\n" : " extends StatelessWidget {\n");
         boolean buttons = elements.stream().anyMatch(e -> e.kind == WidgetKind.BUTTON);
         dart.append("  const ").append(className).append("({super.key");
         if (buttons) dart.append(", this.onAction");
+        if (interactive && buttons) dart.append(", this.onSubmit");
         dart.append("});\n");
         if (buttons) dart.append("  final void Function(int index)? onAction;\n");
+        if (interactive) {
+            if (buttons) dart.append("  final void Function(int index, Map<int, String> inputs, Map<int, bool> toggles)? onSubmit;\n");
+            dart.append("\n  @override\n  State<").append(className).append("> createState() => _").append(className).append("State();\n}\n\n");
+            dart.append("class _").append(className).append("State extends State<").append(className).append("> {\n");
+            dart.append("  final Map<int, String> _inputs = {");
+            for (int i = 0; i < elements.size(); i++) if (elements.get(i).kind == WidgetKind.INPUT)
+                dart.append(i).append(": '', ");
+            dart.append("};\n  final Map<int, bool> _toggles = {");
+            for (int i = 0; i < elements.size(); i++)
+                if (elements.get(i).kind == WidgetKind.SWITCH || elements.get(i).kind == WidgetKind.CHECKBOX)
+                    dart.append(i).append(": false, ");
+            dart.append("};\n");
+            if (buttons) {
+                dart.append("\n  void _handleAction(int index) {\n");
+                dart.append("    widget.onAction?.call(index);\n");
+                dart.append("    widget.onSubmit?.call(index, Map<int, String>.unmodifiable(_inputs), Map<int, bool>.unmodifiable(_toggles));\n");
+                dart.append("  }\n");
+            }
+        }
         dart.append("\n  @override\n  Widget build(BuildContext context) {\n");
         dart.append("    return Scaffold(\n      appBar: AppBar(title: Text(").append(dartString(title)).append(")),\n");
         if (!background.isEmpty()) dart.append("      backgroundColor: const Color(0xFF").append(background.substring(1)).append("),\n");
@@ -367,11 +398,17 @@ public final class FlutterWorkspace {
                     dart.append("Text(").append(dartString(e.label)).append(style).append(")");
                     break;
                 case BUTTON:
-                    dart.append("FilledButton(onPressed: onAction == null ? null : () => onAction!(")
-                        .append(i).append("), child: Text(").append(dartString(e.label)).append(style).append("))");
+                    if (interactive)
+                        dart.append("FilledButton(onPressed: widget.onAction == null && widget.onSubmit == null ? null : () => _handleAction(").append(i).append("), child: Text(");
+                    else dart.append("FilledButton(onPressed: onAction == null ? null : () => onAction!(")
+                        .append(i).append("), child: Text(");
+                    dart.append(dartString(e.label)).append(style).append("))");
                     break;
                 case INPUT:
-                    dart.append("TextField(");
+                    if (interactive) dart.append("TextFormField(key: const ValueKey(").append(i)
+                        .append("), initialValue: _inputs[").append(i).append("], onChanged: (value) => _inputs[")
+                        .append(i).append("] = value, ");
+                    else dart.append("TextField(");
                     if (!style.isEmpty()) dart.append(style.substring(2)).append(", ");
                     dart.append("decoration: InputDecoration(labelText: ")
                         .append(dartString(e.label)).append(", border: OutlineInputBorder()))");
@@ -393,12 +430,16 @@ public final class FlutterWorkspace {
                     dart.append(")");
                     break;
                 case SWITCH:
-                    dart.append("SwitchListTile(title: Text(").append(dartString(e.label)).append(style)
-                        .append("), value: false, onChanged: null)");
+                    dart.append("SwitchListTile(title: Text(").append(dartString(e.label)).append(style);
+                    if (interactive) dart.append("), value: _toggles[").append(i)
+                        .append("] ?? false, onChanged: (value) => setState(() { _toggles[").append(i).append("] = value; }))");
+                    else dart.append("), value: false, onChanged: null)");
                     break;
                 case CHECKBOX:
-                    dart.append("CheckboxListTile(title: Text(").append(dartString(e.label)).append(style)
-                        .append("), value: false, onChanged: null)");
+                    dart.append("CheckboxListTile(title: Text(").append(dartString(e.label)).append(style);
+                    if (interactive) dart.append("), value: _toggles[").append(i)
+                        .append("] ?? false, onChanged: (value) => setState(() { _toggles[").append(i).append("] = value ?? false; }))");
+                    else dart.append("), value: false, onChanged: null)");
                     break;
                 default: throw new IOException("Unexpected group marker.");
             }
