@@ -1,0 +1,56 @@
+name: Flutter runtime and debug APK
+on:
+  push:
+    branches: [feature/flutter-workspace]
+    paths:
+      - 'app/src/main/java/mod/sketchlibx/flutter/FlutterWorkspace.java'
+      - 'tools/flutter-workspace/FlutterRuntimeFixture.java'
+      - 'tools/flutter-workspace/flutter_runtime_test.dart'
+      - '.github/workflows/flutter-runtime-tests.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: flutter-runtime-fixture
+  cancel-in-progress: true
+jobs:
+  runtime:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - name: Create disposable Flutter project
+        run: |
+          flutter --version
+          flutter create --platforms=android --project-name sketchware_fixture "$RUNNER_TEMP/flutter-fixture"
+      - name: Generate app from Sketchware engine
+        run: |
+          OUT=$(mktemp -d)
+          javac -d "$OUT" app/src/main/java/mod/sketchlibx/flutter/FlutterWorkspace.java tools/flutter-workspace/FlutterRuntimeFixture.java
+          java -cp "$OUT" FlutterRuntimeFixture "$RUNNER_TEMP/flutter-fixture"
+          cp tools/flutter-workspace/flutter_runtime_test.dart "$RUNNER_TEMP/flutter-fixture/test/widget_test.dart"
+      - name: Analyze and run widget tests
+        run: |
+          cd "$RUNNER_TEMP/flutter-fixture"
+          flutter pub get
+          flutter analyze --no-fatal-infos --no-fatal-warnings
+          flutter test
+      - name: Build debug APK
+        run: |
+          cd "$RUNNER_TEMP/flutter-fixture"
+          flutter build apk --debug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sketchware-flutter-fixture-debug
+          path: ${{ runner.temp }}/flutter-fixture/build/app/outputs/flutter-apk/app-debug.apk
+          if-no-files-found: error
+          retention-days: 7
