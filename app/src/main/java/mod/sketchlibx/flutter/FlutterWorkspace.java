@@ -17,7 +17,9 @@ public final class FlutterWorkspace {
     public static final class Report {
         public final String root;
         public final List<String> dartFiles;
-        Report(String root, List<String> files) {
+        public final String packageName;
+        Report(String root, List<String> files, String packageName) {
+            this.packageName = packageName;
             this.root = root;
             this.dartFiles = Collections.unmodifiableList(new ArrayList<>(files));
         }
@@ -78,7 +80,9 @@ public final class FlutterWorkspace {
             }
             if (!hasLib) throw new IOException("Flutter package has no Dart source in lib/.");
             Collections.sort(sources);
-            return new Report(root, sources);
+            String pubspec = readText(zip, zip.getEntry(root + "pubspec.yaml"));
+            java.util.regex.Matcher name = Pattern.compile("(?m)^name[ \\t]*:[ \\t]*['\"]?([a-z][a-z0-9_]*)['\"]?[ \\t]*(?:#.*)?$").matcher(pubspec);
+            return new Report(root, sources, name.find() ? name.group(1) : "flutter_project");
         }
     }
     private static void validateName(String name) throws IOException {
@@ -125,12 +129,57 @@ public final class FlutterWorkspace {
             return new String(out.toByteArray(), StandardCharsets.UTF_8);
         }
     }
+    /** Read only the selected package's pubspec, not nested dependencies. */
+    public static String readPubspec(File archive) throws IOException {
+        Report report = requireReport(archive);
+        try (ZipFile zip = new ZipFile(archive)) {
+            return readText(zip, zip.getEntry(report.root + "pubspec.yaml"));
+        }
+    }
+    public static void writePubspec(File archive, String text) throws IOException {
+        Report report = requireReport(archive);
+        if (!FLUTTER.matcher(text).find()) throw new IOException("Keep the Flutter SDK dependency in pubspec.yaml.");
+        rewriteText(archive, report.root + "pubspec.yaml", text, false);
+    }
+    /** Add a new Dart file under lib/, never overwrite an existing file. */
+    public static void createDart(File archive, String relativePath, String text) throws IOException {
+        Report report = requireReport(archive);
+        validateName(relativePath);
+        if (!relativePath.matches("lib/(?:[a-z][a-z0-9_]*/)*[a-z][a-z0-9_]*\\.dart"))
+            throw new IOException("Use a Dart path such as lib/screens/home.dart.");
+        rewriteText(archive, report.root + relativePath, text, true);
+    }
+    private static Report requireReport(File archive) throws IOException {
+        Report report = inspect(archive);
+        if (report == null) throw new IOException("Not a Flutter project.");
+        return report;
+    }
     /** Rewrite in a sibling temporary ZIP; the previous archive stays until replacement. */
     public static void writeDart(File archive, String path, String text) throws IOException {
+        Report report = requireReport(archive);
+        if (!report.dartFiles.contains(path)) throw new IOException("Unknown Dart source.");
+        rewriteText(archive, path, text, false);
+    }
+    private static synchronized void rewriteText(File archive, String path, String text, boolean create) throws IOException {
         byte[] replacement = text.getBytes(StandardCharsets.UTF_8);
         if (replacement.length > MAX_TEXT) throw new IOException("Text file exceeds 1 MB.");
-        Report report = inspect(archive);
-        if (report == null || !report.dartFiles.contains(path)) throw new IOException("Unknown Dart source.");
+        try (ZipFile zip = new ZipFile(archive)) {
+            ZipEntry existing = zip.getEntry(path);
+            if (create && existing != null) throw new IOException("File already exists: " + path);
+            if (!create && (existing == null || existing.isDirectory())) throw new IOException("Unknown source: " + path);
+            if (create) {
+                // Reject parent file conflicts before writing an unusable archive.
+                for (int slash = path.indexOf('/'); slash >= 0; slash = path.indexOf('/', slash + 1)) {
+                    ZipEntry parent = zip.getEntry(path.substring(0, slash));
+                    if (parent != null && !parent.isDirectory()) throw new IOException("Parent is a file.");
+                }
+                if (zip.getEntry(path + "/") != null) throw new IOException("Path is a directory.");
+                Enumeration<? extends ZipEntry> existingEntries = zip.entries();
+                while (existingEntries.hasMoreElements())
+                    if (existingEntries.nextElement().getName().startsWith(path + "/"))
+                        throw new IOException("Path is a directory.");
+            }
+        }
         File temp = File.createTempFile("edit-", ".tmp", archive.getParentFile());
         try {
             long total = 0;
@@ -157,6 +206,12 @@ public final class FlutterWorkspace {
                             }
                         }
                     }
+                    out.closeEntry();
+                }
+                if (create) {
+                    if (total > MAX_BYTES - replacement.length) throw new IOException("Workspace too large.");
+                    out.putNextEntry(new ZipEntry(path));
+                    out.write(replacement);
                     out.closeEntry();
                 }
             }
