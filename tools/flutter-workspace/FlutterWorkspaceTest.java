@@ -200,6 +200,29 @@ public class FlutterWorkspaceTest {
                         FlutterWorkspace.ElementAlignment.STRETCH, FlutterWorkspace.ButtonAction.NAVIGATE, "https://example.com")), true));
             } catch (IOException expected) { badRoute = true; }
             check(badRoute, "invalid named route rejected");
+            FlutterWorkspace.createDesign(workspace, "lib/screens/action_screen.dart", actionDesign);
+            Map<String, FlutterWorkspace.ScreenDesign> availableRoutes = FlutterWorkspace.findRouteScreens(workspace);
+            check(availableRoutes.containsKey("lib/screens/action_screen.dart"), "generated route screen discovered");
+            check(!availableRoutes.containsKey("lib/main.dart"), "ordinary source excluded from generated routes");
+            Map<String, String> routes = new LinkedHashMap<>();
+            routes.put("/home", "lib/screens/action_screen.dart");
+            routes.put("/settings", "lib/screens/form_screen.dart");
+            FlutterWorkspace.createRouteEntry(workspace, "lib/sketchware_app.dart", routes, "/home");
+            String routeCode = FlutterWorkspace.readDart(workspace, "demo/lib/sketchware_app.dart");
+            check(routeCode.contains("import 'screens/action_screen.dart' as screen0;"), "relative import");
+            check(routeCode.contains("'/': (context) => screen0.ActionScreen()"), "start screen");
+            check(routeCode.contains("'/settings': (context) => screen1.FormScreen()"), "registered route");
+            check(!FlutterWorkspace.findRouteScreens(workspace).containsKey("lib/sketchware_app.dart"), "entry not treated as screen");
+            byte[] beforeRejectedEntry = Files.readAllBytes(workspace.toPath());
+            boolean missingRoute = false;
+            try { FlutterWorkspace.createRouteEntry(workspace, "lib/another_app.dart",
+                    Collections.singletonMap("/home", "lib/screens/action_screen.dart"), "/home"); }
+            catch (IOException expected) { missingRoute = true; }
+            check(missingRoute, "unregistered navigation rejected");
+            boolean mainOverwrite = false;
+            try { FlutterWorkspace.createRouteEntry(workspace, "lib/main.dart", routes, "/home"); }
+            catch (IOException expected) { mainOverwrite = true; }
+            check(mainOverwrite && Arrays.equals(beforeRejectedEntry, Files.readAllBytes(workspace.toPath())), "original entry and archive protected");
             byte[] saved = Files.readAllBytes(workspace.toPath());
             boolean duplicate = false;
             try { FlutterWorkspace.createDart(workspace, "lib/screens/home.dart", "overwrite"); }
