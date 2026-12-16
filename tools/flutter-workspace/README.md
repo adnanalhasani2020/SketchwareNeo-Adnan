@@ -54,6 +54,9 @@ The separate `Flutter runtime and debug APK` workflow creates a disposable trust
 ## Offline design preview
 From the screen composer choose **Preview layout (offline)** to see an approximate Android-native rendering of the current unsaved Flutter design. It respects layout groups, background, padding, spacing and supported text styles; text entry and toggles can be tried locally, and built-in reset/message actions are simulated. Navigation displays the route name only. Material icon glyphs and platform styles are approximations. It never runs Dart, calls app callbacks, uploads project data or modifies the archive. This is not a Flutter runtime or hot reload.
 
+## Flutter package manager
+Choose **Manage Flutter packages** to list dependency declarations in a conventional two-space YAML block mapping, add hosted packages to dependencies or dev_dependencies, change simple version constraints, or remove a simple package. Comments and unrelated source lines are preserved; SDK, Git, local path, overrides and complex entries are protected. Complex YAML and removal of the final entry in a section require the existing source editor. This manager edits declarations only; it does not query pub.dev, validate package availability, resolve versions, modify Dart imports or download dependencies on the phone. `flutter pub get` runs on the configured build machine. Concurrent source changes are checked before saving.
+
 ## Not implemented
 - Flutter/Dart SDK installation, pub get, analyzer/LSP, run, hot reload or local APK/AAB/Web build.
 - Drag-and-drop Flutter widget editor, reverse conversion of arbitrary Dart to blocks, project creation from templates, removing or renaming source files, full YAML validation and automatic dependency resolution.
