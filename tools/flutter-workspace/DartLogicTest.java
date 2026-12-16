@@ -1,5 +1,8 @@
 import mod.sketchlibx.flutter.DartLogic;
-import java.io.IOException;
+import java.io.*;
+import java.nio.file.*;
+import java.util.zip.*;
+import mod.sketchlibx.flutter.FlutterWorkspace;
 import java.util.*;
 
 public class DartLogicTest {
@@ -45,6 +48,63 @@ public class DartLogicTest {
         rejects("calculate", "total", Arrays.asList(b(DartLogic.Kind.VARIABLE, "total", "1"),
             b(DartLogic.Kind.IF_EQUAL, "total", "1"), b(DartLogic.Kind.VARIABLE, "local", "2"),
             b(DartLogic.Kind.END, "", "")));
+        List<DartLogic.Block> extended = Arrays.asList(
+            b(DartLogic.Kind.PARAMETER, "divisor", ""),
+            b(DartLogic.Kind.VARIABLE, "total", "12"),
+            b(DartLogic.Kind.DIVIDE, "total", "divisor"),
+            b(DartLogic.Kind.MODULO, "total", "3"),
+            b(DartLogic.Kind.IF_LESS, "total", "1"),
+            b(DartLogic.Kind.SET, "total", "1"),
+            b(DartLogic.Kind.ELSE, "", ""),
+            b(DartLogic.Kind.IF_NOT_EQUAL, "total", "2"),
+            b(DartLogic.Kind.ADD, "total", "1"),
+            b(DartLogic.Kind.END, "", ""),
+            b(DartLogic.Kind.END, "", ""),
+            b(DartLogic.Kind.IF_AT_LEAST, "total", "4"),
+            b(DartLogic.Kind.SUBTRACT, "total", "2"),
+            b(DartLogic.Kind.END, "", ""),
+            b(DartLogic.Kind.IF_AT_MOST, "total", "0"),
+            b(DartLogic.Kind.SET, "total", "0"),
+            b(DartLogic.Kind.END, "", ""));
+        DartLogic.Program editable = new DartLogic.Program("calculate", "total", extended);
+        String source = DartLogic.source(editable);
+        check(source.contains("if (divisor == 0) { throw ArgumentError('Zero divisor'); }"), "runtime zero guard");
+        check(source.contains("total /= divisor;") && source.contains("total %= 3;"), "division and modulo");
+        check(source.contains("if (total < 1)") && source.contains("if (total != 2)")
+            && source.contains("if (total >= 4)") && source.contains("if (total <= 0)"), "new comparisons");
+        rejects("calculate", "total", Arrays.asList(b(DartLogic.Kind.VARIABLE, "total", "1"),
+            b(DartLogic.Kind.DIVIDE, "total", "-0.0")));
+        check(DartLogic.source(DartLogic.parse(source)).equals(source), "logic roundtrip");
+        boolean edited = false;
+        try { DartLogic.parse(source + "// manual edit\n"); }
+        catch (IOException expected) { edited = true; }
+        check(edited, "manual edit protected");
+        Path folder = Files.createTempDirectory("logic-test");
+        try {
+            File archive = folder.resolve("project.zip").toFile();
+            try (ZipOutputStream zip = new ZipOutputStream(new FileOutputStream(archive))) {
+                for (Map.Entry<String,String> e : Map.of("pubspec.yaml", "name: demo\ndependencies:\n  flutter:\n    sdk: flutter\n",
+                        "lib/main.dart", "void main() {}").entrySet()) {
+                    zip.putNextEntry(new ZipEntry(e.getKey()));
+                    zip.write(e.getValue().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                    zip.closeEntry();
+                }
+            }
+            DartLogic.create(archive, "lib/logic/calculate.dart", editable);
+            DartLogic.Program original = DartLogic.read(archive, "lib/logic/calculate.dart");
+            DartLogic.Program changed = new DartLogic.Program("calculate", "total", program);
+            DartLogic.save(archive, "lib/logic/calculate.dart", original, changed);
+            check(DartLogic.read(archive, "lib/logic/calculate.dart").blocks.size() == program.size(), "archive save and reopen");
+            boolean stale = false;
+            try { DartLogic.save(archive, "lib/logic/calculate.dart", original, editable); }
+            catch (IOException expected) { stale = true; }
+            check(stale, "stale editor rejected");
+            check(FlutterWorkspace.readDart(archive, "lib/main.dart").equals("void main() {}"), "entry untouched");
+        } finally {
+            try (java.util.stream.Stream<Path> paths = Files.walk(folder)) {
+                paths.sorted(Comparator.reverseOrder()).forEach(p -> { try { Files.deleteIfExists(p); } catch (IOException ignored) {} });
+            }
+        }
         System.out.println("Dart logic tests passed");
     }
 }
