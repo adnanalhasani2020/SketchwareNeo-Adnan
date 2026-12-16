@@ -558,13 +558,14 @@ public class AndroidStudioImportActivity extends AppCompatActivity {
                                 .setTitle("Git project actions")
                                 .setItems(new String[]{"Edit tracked source", "Pull updates (fast-forward only)",
                                         "Commit local changes", "Push commits", "Prepare Flutter APK build",
-                                        "Prepare Python Android APK build", "Start or monitor GitHub build", "Open GitHub Actions"}, (dd, choice) -> {
+                                        "Prepare Python Android APK build", "Start or monitor GitHub build", "Flutter screen designer", "Open GitHub Actions"}, (dd, choice) -> {
                                     if (choice == 0) chooseGitSourceFile(repo);
                                     else if (choice == 1) syncGitSource(repo, false, status);
                                     else if (choice == 2) commitGitSource(repo, status);
                                     else if (choice == 3) syncGitSource(repo, true, status);
                                     else if (choice == 4 || choice == 5) prepareGitSourceBuild(repo, choice == 5);
                                     else if (choice == 6) chooseGitBuildLanguage(repo);
+                                    else if (choice == 7) openGitFlutterDesigner(repo);
                                     else {
                                         String address = status.split("\n", 2)[0];
                                         if (address.endsWith(".git")) address = address.substring(0, address.length() - 4);
@@ -573,6 +574,34 @@ public class AndroidStudioImportActivity extends AppCompatActivity {
                                     }
                                 }).setNegativeButton("Close", null).show())
                         .setNegativeButton("Close", null).show();
+            });
+        });
+    }
+
+    private void openGitFlutterDesigner(File repo) {
+        runWorking("Finding editable Flutter designs…", () -> {
+            List<String> paths = GitSourceWorkspace.designFiles(repo);
+            String[] labels = new String[paths.size() + 1];
+            labels[0] = "+ Compose new Flutter screen";
+            for (int i = 0; i < paths.size(); i++) labels[i + 1] = paths.get(i);
+            main.post(() -> {
+                setWorking(false);
+                if (binding == null || isFinishing() || isDestroyed()) return;
+                new MaterialAlertDialogBuilder(this).setTitle("Flutter screens in Git")
+                        .setItems(labels, (d, index) -> {
+                            if (index == 0) composeFlutterScreen(repo, null, null, true);
+                            else {
+                                String path = paths.get(index - 1);
+                                runWorking("Reading saved design…", () -> {
+                                    FlutterWorkspace.ScreenDesign design = GitSourceWorkspace.readDesign(repo, path);
+                                    main.post(() -> {
+                                        setWorking(false);
+                                        if (binding == null || isFinishing() || isDestroyed()) return;
+                                        composeFlutterScreen(repo, path, design, true);
+                                    });
+                                });
+                            }
+                        }).setNegativeButton("Close", null).show();
             });
         });
     }
@@ -1278,6 +1307,10 @@ public class AndroidStudioImportActivity extends AppCompatActivity {
     }
 
     private void composeFlutterScreen(File archive, String existingPath, FlutterWorkspace.ScreenDesign original) {
+        composeFlutterScreen(archive, existingPath, original, false);
+    }
+
+    private void composeFlutterScreen(File archive, String existingPath, FlutterWorkspace.ScreenDesign original, boolean gitCheckout) {
         android.widget.LinearLayout fields = new android.widget.LinearLayout(this);
         fields.setOrientation(android.widget.LinearLayout.VERTICAL);
         int pad = (int) (16 * getResources().getDisplayMetrics().density);
@@ -1383,6 +1416,16 @@ public class AndroidStudioImportActivity extends AppCompatActivity {
             }
             dialog.dismiss();
             runWorking("Saving Flutter design…", () -> {
+                if (gitCheckout) {
+                    if (existingPath == null) GitSourceWorkspace.createDesign(archive, relative, design);
+                    else GitSourceWorkspace.saveDesign(archive, existingPath, original, design);
+                    main.post(() -> {
+                        setWorking(false);
+                        if (binding == null || isFinishing() || isDestroyed()) return;
+                        openGitSource(archive);
+                    });
+                    return;
+                }
                 if (existingPath == null) FlutterWorkspace.createDesign(archive, relative, design);
                 else FlutterWorkspace.saveDesign(archive, existingPath, original, design);
                 FlutterWorkspace.Report info = FlutterWorkspace.inspect(archive);
