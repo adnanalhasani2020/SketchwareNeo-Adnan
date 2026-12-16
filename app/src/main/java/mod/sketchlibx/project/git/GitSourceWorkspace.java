@@ -339,7 +339,7 @@ public final class GitSourceWorkspace {
                   - name: Install Android build dependencies
                     run: |
                       sudo apt-get update
-                      sudo apt-get install -y git zip unzip autoconf automake libtool pkg-config zlib1g-dev libncurses-dev cmake libffi-dev libssl-dev
+                      sudo apt-get install -y git zip unzip autoconf automake libtool pkg-config zlib1g-dev libncurses-dev cmake libffi-dev libssl-dev libltdl-dev
                       python -m pip install "buildozer==1.5.0" "Cython==0.29.36" virtualenv setuptools
                   - name: Build Python Android APK using Buildozer
                     run: buildozer android debug
