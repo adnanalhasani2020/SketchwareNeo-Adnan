@@ -571,9 +571,16 @@ public class AndroidStudioImportActivity extends AppCompatActivity {
             new MaterialAlertDialogBuilder(this).setTitle("Add widget")
                     .setItems(names, (d, which) -> {
                         FlutterWorkspace.WidgetKind kind = kinds[which];
-                        if (kind == FlutterWorkspace.WidgetKind.DIVIDER || kind == FlutterWorkspace.WidgetKind.SPACER) {
+                        if (kind == FlutterWorkspace.WidgetKind.DIVIDER || kind == FlutterWorkspace.WidgetKind.SPACER || isGroupMarker(kind)) {
                             elements.add(new FlutterWorkspace.ScreenElement(kind, ""));
                             refresh.run();
+                        } else if (kind == FlutterWorkspace.WidgetKind.ICON) {
+                            String[] icons = {"home", "person", "settings", "search", "add", "check", "favorite", "shopping_cart", "phone", "email", "info", "star", "menu", "close"};
+                            new MaterialAlertDialogBuilder(this).setTitle("Material icon")
+                                    .setItems(icons, (di, ix) -> {
+                                        elements.add(new FlutterWorkspace.ScreenElement(kind, icons[ix]));
+                                        refresh.run();
+                                    }).show();
                         } else {
                             editComposerLabel(kind, "", label -> {
                                 elements.add(new FlutterWorkspace.ScreenElement(kind, label));
@@ -586,7 +593,7 @@ public class AndroidStudioImportActivity extends AppCompatActivity {
         scroll.addView(fields);
         androidx.appcompat.app.AlertDialog dialog = new MaterialAlertDialogBuilder(this)
                 .setTitle("Compose Flutter screen")
-                .setMessage("Add, edit and reorder widgets. This generates a separate Dart screen, not a live Flutter preview.")
+                .setMessage("Add, edit and reorder widgets. For nested layouts add Row or Column, then its children, then End group. Switches and checkboxes are static until wired to application state.")
                 .setView(scroll).setNegativeButton("Cancel", null).setPositiveButton("Generate", null).create();
         dialog.setOnShowListener(ignored -> dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener(v -> {
             String relative = path.getText().toString().trim();
@@ -626,6 +633,11 @@ public class AndroidStudioImportActivity extends AppCompatActivity {
         dialog.show();
     }
 
+    private boolean isGroupMarker(FlutterWorkspace.WidgetKind kind) {
+        return kind == FlutterWorkspace.WidgetKind.ROW_START || kind == FlutterWorkspace.WidgetKind.COLUMN_START
+                || kind == FlutterWorkspace.WidgetKind.GROUP_END;
+    }
+
     private String widgetLabel(FlutterWorkspace.WidgetKind kind) {
         switch (kind) {
             case TEXT: return "Text";
@@ -634,6 +646,12 @@ public class AndroidStudioImportActivity extends AppCompatActivity {
             case DIVIDER: return "Divider";
             case SPACER: return "Space";
             case CARD: return "Card";
+            case ROW_START: return "Begin Row";
+            case COLUMN_START: return "Begin Column";
+            case GROUP_END: return "End group";
+            case ICON: return "Material icon";
+            case SWITCH: return "Switch";
+            case CHECKBOX: return "Checkbox";
             default: return kind.name();
         }
     }
@@ -658,14 +676,18 @@ public class AndroidStudioImportActivity extends AppCompatActivity {
                 && element.kind != FlutterWorkspace.WidgetKind.DIVIDER;
         boolean alignable = element.kind == FlutterWorkspace.WidgetKind.TEXT
                 || element.kind == FlutterWorkspace.WidgetKind.BUTTON
-                || element.kind == FlutterWorkspace.WidgetKind.CARD;
-        android.widget.EditText label = screenField(fields, "Text / label", element.label);
+                || element.kind == FlutterWorkspace.WidgetKind.CARD
+                || element.kind == FlutterWorkspace.WidgetKind.ICON;
+        android.widget.EditText label = screenField(fields,
+                element.kind == FlutterWorkspace.WidgetKind.ICON ? "Material icon name" : "Text / label", element.label);
         label.setEnabled(text);
         android.widget.EditText color = screenField(fields,
-                element.kind == FlutterWorkspace.WidgetKind.DIVIDER ? "Line color (#RRGGBB)" : "Text color (#RRGGBB, blank = theme)",
+                element.kind == FlutterWorkspace.WidgetKind.DIVIDER ? "Line color (#RRGGBB)" :
+                element.kind == FlutterWorkspace.WidgetKind.ICON ? "Icon color (#RRGGBB)" : "Text color (#RRGGBB, blank = theme)",
                 element.color);
         color.setEnabled(element.kind != FlutterWorkspace.WidgetKind.SPACER);
-        android.widget.EditText size = screenField(fields, "Font size (8–96, 0 = theme)", String.valueOf(element.fontSize));
+        android.widget.EditText size = screenField(fields,
+                element.kind == FlutterWorkspace.WidgetKind.ICON ? "Icon size (8–96, 0 = theme)" : "Font size (8–96, 0 = theme)", String.valueOf(element.fontSize));
         size.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
         size.setEnabled(text);
         android.widget.TextView alignLabel = new android.widget.TextView(this);
@@ -712,6 +734,7 @@ public class AndroidStudioImportActivity extends AppCompatActivity {
             empty.setText("No widgets yet.");
             rows.addView(empty);
         }
+        int depth = 0;
         for (int i = 0; i < elements.size(); i++) {
             final int index = i;
             FlutterWorkspace.ScreenElement element = elements.get(i);
@@ -721,9 +744,13 @@ public class AndroidStudioImportActivity extends AppCompatActivity {
             android.widget.TextView label = new android.widget.TextView(this);
             label.setText(widgetLabel(element.kind) + (element.label.isEmpty() ? "" : ": " + element.label)
                     + (element.isStyled() ? " · Styled" : ""));
+            if (element.kind == FlutterWorkspace.WidgetKind.GROUP_END) depth = Math.max(0, depth - 1);
+            label.setPadding((int) (Math.min(depth, 4) * 10 * getResources().getDisplayMetrics().density), 0, 0, 0);
+            if (element.kind == FlutterWorkspace.WidgetKind.ROW_START || element.kind == FlutterWorkspace.WidgetKind.COLUMN_START) depth++;
             label.setMaxLines(2);
             row.addView(label, new android.widget.LinearLayout.LayoutParams(0, -2, 1));
             label.setOnClickListener(v -> {
+                if (isGroupMarker(element.kind)) return;
                 editComposerProperties(element, value -> {
                     elements.set(index, value);
                     refreshComposerRows(rows, elements);
