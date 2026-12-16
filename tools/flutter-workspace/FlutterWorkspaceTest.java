@@ -172,6 +172,34 @@ public class FlutterWorkspaceTest {
             check(!FlutterWorkspace.parseDesign(nestedSource).interactive, "v3 unchanged");
             FlutterWorkspace.createDesign(workspace, "lib/screens/form_screen.dart", interactiveDesign);
             check(FlutterWorkspace.readDesign(workspace, "demo/lib/screens/form_screen.dart").interactive, "interactive persistence");
+            List<FlutterWorkspace.ScreenElement> actions = Arrays.asList(
+                    new FlutterWorkspace.ScreenElement(FlutterWorkspace.WidgetKind.INPUT, "Name"),
+                    new FlutterWorkspace.ScreenElement(FlutterWorkspace.WidgetKind.BUTTON, "Hello", "", 0,
+                            FlutterWorkspace.ElementAlignment.STRETCH, FlutterWorkspace.ButtonAction.MESSAGE, "Hello $user"),
+                    new FlutterWorkspace.ScreenElement(FlutterWorkspace.WidgetKind.BUTTON, "Clear", "", 0,
+                            FlutterWorkspace.ElementAlignment.STRETCH, FlutterWorkspace.ButtonAction.RESET, ""),
+                    new FlutterWorkspace.ScreenElement(FlutterWorkspace.WidgetKind.BUTTON, "Settings", "", 0,
+                            FlutterWorkspace.ElementAlignment.STRETCH, FlutterWorkspace.ButtonAction.NAVIGATE, "/settings"));
+            FlutterWorkspace.ScreenDesign actionDesign = new FlutterWorkspace.ScreenDesign("ActionScreen", "Actions", "", 16, 12, actions, true);
+            String actionCode = FlutterWorkspace.designSource(actionDesign);
+            check(actionCode.startsWith("// sketchware-flutter-design-v5: "), "action metadata");
+            check(actionCode.contains("ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Hello \\$user')))"), "message action escaped");
+            check(actionCode.contains("_formRevision++") && actionCode.contains("ValueKey(_formRevision * 1000 + 0)"), "reset refreshes text fields");
+            check(actionCode.contains("Navigator.of(context).pushNamed('/settings')"), "named route");
+            check(actionCode.contains("FilledButton(onPressed: () => _handleAction(1)"), "built-in action enabled without callback");
+            check(FlutterWorkspace.parseDesign(actionCode).elements.get(3).action == FlutterWorkspace.ButtonAction.NAVIGATE, "action roundtrip");
+            check(FlutterWorkspace.parseDesign(interactiveCode).interactive, "v4 remains compatible");
+            boolean staticAction = false;
+            try { FlutterWorkspace.composeScreenSource("StaticScreen", "", actions); }
+            catch (IOException expected) { staticAction = true; }
+            check(staticAction, "static actions rejected");
+            boolean badRoute = false;
+            try {
+                FlutterWorkspace.designSource(new FlutterWorkspace.ScreenDesign("RouteScreen", "", "", 16, 12,
+                    Collections.singletonList(new FlutterWorkspace.ScreenElement(FlutterWorkspace.WidgetKind.BUTTON, "Go", "", 0,
+                        FlutterWorkspace.ElementAlignment.STRETCH, FlutterWorkspace.ButtonAction.NAVIGATE, "https://example.com")), true));
+            } catch (IOException expected) { badRoute = true; }
+            check(badRoute, "invalid named route rejected");
             byte[] saved = Files.readAllBytes(workspace.toPath());
             boolean duplicate = false;
             try { FlutterWorkspace.createDart(workspace, "lib/screens/home.dart", "overwrite"); }
