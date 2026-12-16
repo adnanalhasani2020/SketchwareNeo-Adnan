@@ -332,7 +332,7 @@ public class AndroidStudioImportActivity extends AppCompatActivity {
                 if (binding == null || isFinishing() || isDestroyed()) return;
                 binding.sourceStatus.setText(status + " · Flutter");
                 binding.detailsCard.setVisibility(View.GONE);
-                binding.statusText.setText("Flutter package detected: " + flutter.dartFiles.size()
+                binding.statusText.setText("Flutter package " + flutter.packageName + ": " + flutter.dartFiles.size()
                         + " Dart files. Import keeps the project as a separate editable ZIP workspace; no APK build or block conversion.");
                 binding.importButton.setText("Import Flutter workspace");
                 setWorking(false);
@@ -465,26 +465,47 @@ public class AndroidStudioImportActivity extends AppCompatActivity {
             toast("No Flutter workspaces yet. Select a Flutter ZIP, folder or Git repository.");
             return;
         }
-        String[] names = new String[archives.size()];
-        for (int i = 0; i < names.length; i++) {
-            File archive = archives.get(i);
-            names[i] = "Flutter project " + (i + 1) + " · " + new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.ROOT)
-                    .format(new java.util.Date(archive.lastModified()));
-        }
-        new MaterialAlertDialogBuilder(this).setTitle("Flutter workspaces")
-                .setItems(names, (d, i) -> openFlutterWorkspace(archives.get(i)))
-                .setNegativeButton("Close", null).show();
+        runWorking("Reading Flutter workspaces…", () -> {
+            String[] names = new String[archives.size()];
+            for (int i = 0; i < names.length; i++) {
+                File archive = archives.get(i);
+                String name = "Unreadable workspace";
+                try {
+                    FlutterWorkspace.Report info = FlutterWorkspace.inspect(archive);
+                    if (info != null) name = info.packageName;
+                } catch (java.io.IOException ignored) { }
+                names[i] = name + " · " + new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.ROOT)
+                        .format(new java.util.Date(archive.lastModified()));
+            }
+            main.post(() -> {
+                setWorking(false);
+                if (binding == null || isFinishing() || isDestroyed()) return;
+                new MaterialAlertDialogBuilder(this).setTitle("Flutter workspaces")
+                        .setItems(names, (d, i) -> openFlutterWorkspace(archives.get(i)))
+                        .setNegativeButton("Close", null).show();
+            });
+        });
     }
 
     private void openFlutterWorkspace(File archive) {
-        new MaterialAlertDialogBuilder(this).setTitle("Flutter workspace")
-                .setItems(new String[]{"Edit Dart source", "Export Flutter ZIP"}, (d, choice) -> {
-                    if (choice == 0) selectDartFile(archive);
-                    else {
-                        pendingFlutterExport = archive;
-                        flutterExportPicker.launch("flutter-project.zip");
-                    }
-                }).setNegativeButton("Close", null).show();
+        runWorking("Reading project…", () -> {
+            FlutterWorkspace.Report info = FlutterWorkspace.inspect(archive);
+            if (info == null) throw new java.io.IOException("Invalid Flutter workspace.");
+            main.post(() -> {
+                setWorking(false);
+                if (binding == null || isFinishing() || isDestroyed()) return;
+                new MaterialAlertDialogBuilder(this).setTitle(info.packageName)
+                        .setItems(new String[]{"Edit Dart source", "Create Dart file", "Edit pubspec.yaml (packages/assets)", "Export Flutter ZIP"}, (d, choice) -> {
+                            if (choice == 0) selectDartFile(archive);
+                            else if (choice == 1) createDartFile(archive);
+                            else if (choice == 2) editDartFile(archive, null);
+                            else {
+                                pendingFlutterExport = archive;
+                                flutterExportPicker.launch(info.packageName + ".zip");
+                            }
+                        }).setNegativeButton("Close", null).show();
+            });
+        });
     }
 
     private void selectDartFile(File archive) {
@@ -502,9 +523,32 @@ public class AndroidStudioImportActivity extends AppCompatActivity {
         });
     }
 
+    private void createDartFile(File archive) {
+        android.widget.EditText pathInput = new android.widget.EditText(this);
+        pathInput.setSingleLine(true);
+        pathInput.setText("lib/new_file.dart");
+        new MaterialAlertDialogBuilder(this).setTitle("Create Dart file")
+                .setMessage("Enter a path under lib/. Existing files will not be overwritten.")
+                .setView(pathInput).setNegativeButton("Cancel", null)
+                .setPositiveButton("Create", (d, w) -> {
+                    String relative = pathInput.getText().toString().trim();
+                    runWorking("Creating Dart file…", () -> {
+                        FlutterWorkspace.createDart(archive, relative, "// New Dart source\n");
+                        FlutterWorkspace.Report info = FlutterWorkspace.inspect(archive);
+                        String fullPath = info.root + relative;
+                        main.post(() -> {
+                            setWorking(false);
+                            if (binding == null || isFinishing() || isDestroyed()) return;
+                            editDartFile(archive, fullPath);
+                        });
+                    });
+                }).show();
+    }
+
     private void editDartFile(File archive, String path) {
         runWorking("Reading source…", () -> {
-            String source = FlutterWorkspace.readDart(archive, path);
+            boolean pubspec = path == null;
+            String source = pubspec ? FlutterWorkspace.readPubspec(archive) : FlutterWorkspace.readDart(archive, path);
             main.post(() -> {
                 setWorking(false);
                 if (binding == null || isFinishing() || isDestroyed()) return;
@@ -518,16 +562,17 @@ public class AndroidStudioImportActivity extends AppCompatActivity {
                 editor.setMinLines(12);
                 editor.setMaxLines(20);
                 editor.setText(source);
-                new MaterialAlertDialogBuilder(this).setTitle(path).setView(editor)
+                new MaterialAlertDialogBuilder(this).setTitle(pubspec ? "pubspec.yaml" : path).setView(editor)
                         .setNegativeButton("Cancel", null)
                         .setPositiveButton("Save", (d, w) -> {
                             String edited = editor.getText().toString();
-                            runWorking("Saving Dart source…", () -> {
-                                FlutterWorkspace.writeDart(archive, path, edited);
+                            runWorking("Saving project file…", () -> {
+                                if (pubspec) FlutterWorkspace.writePubspec(archive, edited);
+                                else FlutterWorkspace.writeDart(archive, path, edited);
                                 main.post(() -> {
                                     setWorking(false);
-                                    if (binding != null) binding.statusText.setText("Dart source saved.");
-                                    toast("Dart source saved.");
+                                    if (binding != null) binding.statusText.setText("Project file saved.");
+                                    toast("Project file saved.");
                                 });
                             });
                         }).show();
