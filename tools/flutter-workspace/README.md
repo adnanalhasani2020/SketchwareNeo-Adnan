@@ -51,6 +51,9 @@ The editor supports numeric, String and bool parameters, variables and inferred 
 ## Real Flutter runtime validation
 The separate `Flutter runtime and debug APK` workflow creates a disposable trusted Flutter project on GitHub, generates screens and routes with the production Java engine, runs `flutter analyze` and widget tests, then builds a debug APK and uploads it as an artifact if successful. It never builds or uploads an imported user project automatically. The fixture is not the Sketchware host APK. GitHub Actions availability and SDK downloads are required; there is no local Flutter runtime embedded in Sketchware yet.
 
+## Offline design preview
+From the screen composer choose **Preview layout (offline)** to see an approximate Android-native rendering of the current unsaved Flutter design. It respects layout groups, background, padding, spacing and supported text styles; text entry and toggles can be tried locally, and built-in reset/message actions are simulated. Navigation displays the route name only. Material icon glyphs and platform styles are approximations. It never runs Dart, calls app callbacks, uploads project data or modifies the archive. This is not a Flutter runtime or hot reload.
+
 ## Not implemented
 - Flutter/Dart SDK installation, pub get, analyzer/LSP, run, hot reload or local APK/AAB/Web build.
 - Drag-and-drop Flutter widget editor, reverse conversion of arbitrary Dart to blocks, project creation from templates, removing or renaming source files, full YAML validation and automatic dependency resolution.
