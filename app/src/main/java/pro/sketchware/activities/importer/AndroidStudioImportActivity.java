@@ -495,14 +495,15 @@ public class AndroidStudioImportActivity extends AppCompatActivity {
                 setWorking(false);
                 if (binding == null || isFinishing() || isDestroyed()) return;
                 new MaterialAlertDialogBuilder(this).setTitle(info.packageName)
-                        .setItems(new String[]{"Edit Dart source", "Create Dart file", "Create Material screen", "Compose Flutter screen", "Reopen composed screen", "Edit pubspec.yaml (packages/assets)", "Prepare GitHub APK build", "Export Flutter ZIP"}, (d, choice) -> {
+                        .setItems(new String[]{"Edit Dart source", "Create Dart file", "Create Material screen", "Compose Flutter screen", "Reopen composed screen", "Generate app navigation", "Edit pubspec.yaml (packages/assets)", "Prepare GitHub APK build", "Export Flutter ZIP"}, (d, choice) -> {
                             if (choice == 0) selectDartFile(archive);
                             else if (choice == 1) createDartFile(archive);
                             else if (choice == 2) createMaterialScreen(archive);
                             else if (choice == 3) composeFlutterScreen(archive, null, null);
                             else if (choice == 4) reopenFlutterDesign(archive);
-                            else if (choice == 5) editDartFile(archive, null);
-                            else if (choice == 6) prepareGitHubBuild(archive);
+                            else if (choice == 5) configureFlutterRoutes(archive);
+                            else if (choice == 6) editDartFile(archive, null);
+                            else if (choice == 7) prepareGitHubBuild(archive);
                             else {
                                 pendingFlutterExport = archive;
                                 flutterExportPicker.launch(info.packageName + ".zip");
@@ -510,6 +511,110 @@ public class AndroidStudioImportActivity extends AppCompatActivity {
                         }).setNegativeButton("Close", null).show();
             });
         });
+    }
+
+    private void configureFlutterRoutes(File archive) {
+        runWorking("Finding generated screens…", () -> {
+            java.util.Map<String, FlutterWorkspace.ScreenDesign> screens = FlutterWorkspace.findRouteScreens(archive);
+            main.post(() -> {
+                setWorking(false);
+                if (binding == null || isFinishing() || isDestroyed()) return;
+                if (screens.isEmpty()) {
+                    android.widget.Toast.makeText(this, "Create a composed screen first.", android.widget.Toast.LENGTH_LONG).show();
+                    return;
+                }
+                showFlutterRouteEditor(archive, screens);
+            });
+        });
+    }
+
+    private void showFlutterRouteEditor(File archive, java.util.Map<String, FlutterWorkspace.ScreenDesign> screens) {
+        android.widget.LinearLayout fields = new android.widget.LinearLayout(this);
+        fields.setOrientation(android.widget.LinearLayout.VERTICAL);
+        int pad = (int) (16 * getResources().getDisplayMetrics().density);
+        fields.setPadding(pad, 0, pad, 0);
+        android.widget.EditText destination = screenField(fields, "New Dart entry file", "lib/sketchware_app.dart");
+        android.widget.RadioGroup homes = new android.widget.RadioGroup(this);
+        homes.setOrientation(android.widget.RadioGroup.VERTICAL);
+        java.util.List<android.widget.EditText> routeInputs = new java.util.ArrayList<>();
+        java.util.List<String> paths = new java.util.ArrayList<>(screens.keySet());
+        java.util.List<Integer> homeIds = new java.util.ArrayList<>();
+        for (int i = 0; i < paths.size(); i++) {
+            String file = paths.get(i);
+            String simpleName = file.substring(file.lastIndexOf('/') + 1, file.length() - 5);
+            routeInputs.add(screenField(fields, screens.get(file).className + " — " + file + " (blank = exclude)", "/" + simpleName));
+        }
+        android.widget.TextView homeLabel = new android.widget.TextView(this);
+        homeLabel.setText("Start screen");
+        fields.addView(homeLabel);
+        for (String file : paths) {
+            android.widget.RadioButton home = new android.widget.RadioButton(this);
+            home.setId(android.view.View.generateViewId());
+            home.setText(screens.get(file).className + " — " + file);
+            homeIds.add(home.getId());
+            homes.addView(home);
+        }
+        homes.check(homeIds.get(0));
+        fields.addView(homes);
+        android.widget.ScrollView scroll = new android.widget.ScrollView(this);
+        scroll.addView(fields);
+        androidx.appcompat.app.AlertDialog dialog = new MaterialAlertDialogBuilder(this)
+                .setTitle("Generate app navigation")
+                .setMessage("Register named routes for generated screens. A new main entry is created; your original main.dart is not changed.")
+                .setView(scroll).setNegativeButton("Cancel", null).setPositiveButton("Generate", null).create();
+        dialog.setOnShowListener(ignored -> dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener(v -> {
+            java.util.Map<String, String> routes = new java.util.LinkedHashMap<>();
+            String homeRoute = null;
+            for (int i = 0; i < paths.size(); i++) {
+                String route = routeInputs.get(i).getText().toString().trim();
+                if (route.isEmpty()) continue;
+                if (!route.matches("/[A-Za-z0-9_-]{1,127}")) {
+                    routeInputs.get(i).setError("Use a route such as /settings.");
+                    return;
+                }
+                if (routes.containsKey(route)) {
+                    routeInputs.get(i).setError("Duplicate route.");
+                    return;
+                }
+                routes.put(route, paths.get(i));
+                if (homeIds.get(i) == homes.getCheckedRadioButtonId()) homeRoute = route;
+            }
+            if (homeRoute == null) {
+                android.widget.Toast.makeText(this, "The start screen needs a route.", android.widget.Toast.LENGTH_LONG).show();
+                return;
+            }
+            String target = destination.getText().toString().trim();
+            if (!target.matches("lib/[a-z][a-z0-9_]*\\.dart") || target.equals("lib/main.dart")) {
+                destination.setError("Choose a new file directly under lib/, not main.dart.");
+                return;
+            }
+            for (String file : routes.values()) {
+                for (FlutterWorkspace.ScreenElement item : screens.get(file).elements) {
+                    if (item.action == FlutterWorkspace.ButtonAction.NAVIGATE
+                            && !"/".equals(item.actionArgument) && !routes.containsKey(item.actionArgument)) {
+                        android.widget.Toast.makeText(this, "Missing route " + item.actionArgument + " in " + file,
+                                android.widget.Toast.LENGTH_LONG).show();
+                        return;
+                    }
+                }
+            }
+            String selectedHome = homeRoute;
+            dialog.dismiss();
+            runWorking("Generating Flutter app entry…", () -> {
+                FlutterWorkspace.createRouteEntry(archive, target, routes, selectedHome);
+                FlutterWorkspace.Report info = FlutterWorkspace.inspect(archive);
+                main.post(() -> {
+                    setWorking(false);
+                    if (binding == null || isFinishing() || isDestroyed()) return;
+                    new MaterialAlertDialogBuilder(this).setTitle("Navigation generated")
+                            .setMessage("Use flutter run -t " + target + " or flutter build apk -t " + target
+                                    + " on a configured Flutter SDK. Your original main.dart is unchanged.")
+                            .setPositiveButton("Open Dart", (d, w) -> editDartFile(archive, info.root + target))
+                            .setNegativeButton("Close", null).show();
+                });
+            });
+        }));
+        dialog.show();
     }
 
     private void reopenFlutterDesign(File archive) {
