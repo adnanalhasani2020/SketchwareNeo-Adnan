@@ -495,13 +495,14 @@ public class AndroidStudioImportActivity extends AppCompatActivity {
                 setWorking(false);
                 if (binding == null || isFinishing() || isDestroyed()) return;
                 new MaterialAlertDialogBuilder(this).setTitle(info.packageName)
-                        .setItems(new String[]{"Edit Dart source", "Create Dart file", "Create Material screen", "Compose Flutter screen", "Edit pubspec.yaml (packages/assets)", "Prepare GitHub APK build", "Export Flutter ZIP"}, (d, choice) -> {
+                        .setItems(new String[]{"Edit Dart source", "Create Dart file", "Create Material screen", "Compose Flutter screen", "Reopen composed screen", "Edit pubspec.yaml (packages/assets)", "Prepare GitHub APK build", "Export Flutter ZIP"}, (d, choice) -> {
                             if (choice == 0) selectDartFile(archive);
                             else if (choice == 1) createDartFile(archive);
                             else if (choice == 2) createMaterialScreen(archive);
-                            else if (choice == 3) composeFlutterScreen(archive);
-                            else if (choice == 4) editDartFile(archive, null);
-                            else if (choice == 5) prepareGitHubBuild(archive);
+                            else if (choice == 3) composeFlutterScreen(archive, null, null);
+                            else if (choice == 4) reopenFlutterDesign(archive);
+                            else if (choice == 5) editDartFile(archive, null);
+                            else if (choice == 6) prepareGitHubBuild(archive);
                             else {
                                 pendingFlutterExport = archive;
                                 flutterExportPicker.launch(info.packageName + ".zip");
@@ -511,15 +512,47 @@ public class AndroidStudioImportActivity extends AppCompatActivity {
         });
     }
 
-    private void composeFlutterScreen(File archive) {
+    private void reopenFlutterDesign(File archive) {
+        runWorking("Reading project sources…", () -> {
+            FlutterWorkspace.Report report = FlutterWorkspace.inspect(archive);
+            if (report == null) throw new java.io.IOException("Invalid Flutter workspace.");
+            String[] paths = report.dartFiles.toArray(new String[0]);
+            main.post(() -> {
+                setWorking(false);
+                if (binding == null || isFinishing() || isDestroyed()) return;
+                new MaterialAlertDialogBuilder(this).setTitle("Select a generated design")
+                        .setItems(paths, (d, which) -> {
+                            String selected = paths[which];
+                            runWorking("Reading saved design…", () -> {
+                                FlutterWorkspace.ScreenDesign design = FlutterWorkspace.readDesign(archive, selected);
+                                main.post(() -> {
+                                    setWorking(false);
+                                    if (binding == null || isFinishing() || isDestroyed()) return;
+                                    composeFlutterScreen(archive, selected, design);
+                                });
+                            });
+                        }).setNegativeButton("Cancel", null).show();
+            });
+        });
+    }
+
+    private void composeFlutterScreen(File archive, String existingPath, FlutterWorkspace.ScreenDesign original) {
         android.widget.LinearLayout fields = new android.widget.LinearLayout(this);
         fields.setOrientation(android.widget.LinearLayout.VERTICAL);
         int pad = (int) (16 * getResources().getDisplayMetrics().density);
         fields.setPadding(pad, 0, pad, 0);
-        android.widget.EditText path = screenField(fields, "Dart file path", "lib/screens/composed_screen.dart");
-        android.widget.EditText className = screenField(fields, "Widget class", "ComposedScreen");
-        android.widget.EditText title = screenField(fields, "App bar title", "Home");
+        android.widget.EditText path = screenField(fields, "Dart file path", existingPath == null ? "lib/screens/composed_screen.dart" : existingPath);
+        path.setEnabled(existingPath == null);
+        android.widget.EditText className = screenField(fields, "Widget class", original == null ? "ComposedScreen" : original.className);
+        className.setEnabled(original == null);
+        android.widget.EditText title = screenField(fields, "App bar title", original == null ? "Home" : original.title);
+        android.widget.EditText background = screenField(fields, "Background (#RRGGBB, blank = theme)", original == null ? "" : original.background);
+        android.widget.EditText padding = screenField(fields, "Screen padding (0–64)", original == null ? "16" : String.valueOf(original.padding));
+        android.widget.EditText spacing = screenField(fields, "Widget spacing (0–64)", original == null ? "12" : String.valueOf(original.spacing));
+        padding.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        spacing.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
         java.util.ArrayList<FlutterWorkspace.ScreenElement> elements = new java.util.ArrayList<>();
+        if (original != null) elements.addAll(original.elements);
         android.widget.LinearLayout rows = new android.widget.LinearLayout(this);
         rows.setOrientation(android.widget.LinearLayout.VERTICAL);
         fields.addView(rows);
@@ -560,24 +593,32 @@ public class AndroidStudioImportActivity extends AppCompatActivity {
             String name = className.getText().toString().trim();
             String heading = title.getText().toString();
             java.util.List<FlutterWorkspace.ScreenElement> snapshot = new java.util.ArrayList<>(elements);
+            FlutterWorkspace.ScreenDesign design;
             try {
-                FlutterWorkspace.composeScreenSource(name, heading, snapshot);
+                design = new FlutterWorkspace.ScreenDesign(name, heading, background.getText().toString(),
+                        Integer.parseInt(padding.getText().toString().trim()),
+                        Integer.parseInt(spacing.getText().toString().trim()), snapshot);
+                FlutterWorkspace.designSource(design);
+            } catch (NumberFormatException e) {
+                android.widget.Toast.makeText(this, "Enter valid padding and spacing numbers.", android.widget.Toast.LENGTH_LONG).show();
+                return;
             } catch (java.io.IOException e) {
                 android.widget.Toast.makeText(this, e.getMessage(), android.widget.Toast.LENGTH_LONG).show();
                 return;
             }
-            if (!relative.matches("lib/(?:[a-z][a-z0-9_]*/)*[a-z][a-z0-9_]*\\.dart")) {
+            if (existingPath == null && !relative.matches("lib/(?:[a-z][a-z0-9_]*/)*[a-z][a-z0-9_]*\\.dart")) {
                 path.setError("Use a Dart file path under lib/");
                 return;
             }
             dialog.dismiss();
-            runWorking("Generating Flutter screen…", () -> {
-                FlutterWorkspace.createComposedScreen(archive, relative, name, heading, snapshot);
+            runWorking("Saving Flutter design…", () -> {
+                if (existingPath == null) FlutterWorkspace.createDesign(archive, relative, design);
+                else FlutterWorkspace.saveDesign(archive, existingPath, original, design);
                 FlutterWorkspace.Report info = FlutterWorkspace.inspect(archive);
                 main.post(() -> {
                     setWorking(false);
                     if (binding == null || isFinishing() || isDestroyed()) return;
-                    editDartFile(archive, info.root + relative);
+                    editDartFile(archive, existingPath == null ? info.root + relative : existingPath);
                 });
             });
         }));
