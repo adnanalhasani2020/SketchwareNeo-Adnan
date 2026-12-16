@@ -36,6 +36,9 @@ Interactive form is enabled by default for new composed screens and can be enabl
 ## Built-in button actions
 In interactive form mode, tap a button in the composer and choose App callback, Show message, Reset form or Open named route. Message uses a SnackBar; reset clears local text and toggle state; navigation uses Navigator.pushNamed with a route such as /settings. The host application must register the named route before navigation can work. Built-in actions execute without host callbacks; callback actions still require application wiring. No database submission or arbitrary code execution is generated. Action designs use v5 metadata and older formats remain readable.
 
+## App navigation entry
+Choose **Generate app navigation**, assign distinct named routes to unchanged composer-generated screens, and select a start screen. Blank routes exclude screens. The generator checks that navigation buttons reference registered routes, creates a separate entry such as lib/sketchware_app.dart and never overwrites main.dart or an existing file. The generated MaterialApp registers `/` as the start screen and the selected named routes. Run with `flutter run -t lib/sketchware_app.dart` or build with `flutter build apk -t lib/sketchware_app.dart` using an installed Flutter SDK. App callback actions still need host wiring. The existing GitHub build template defaults to main.dart; change its target explicitly to build the generated entry. Arbitrary imported Dart screens are not automatically discovered.
+
 ## Not implemented
 - Flutter/Dart SDK installation, pub get, analyzer/LSP, run, hot reload or local APK/AAB/Web build.
 - Drag-and-drop Flutter widget editor, reverse conversion of arbitrary Dart to blocks, project creation from templates, removing or renaming source files, full YAML validation and automatic dependency resolution.
