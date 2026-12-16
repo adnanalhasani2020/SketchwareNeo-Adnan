@@ -49,6 +49,18 @@ public class FlutterWorkspaceTest {
             check(FlutterWorkspace.readPubspec(workspace).equals(updated), "dependency edit");
             FlutterWorkspace.createDart(workspace, "lib/screens/home.dart", "class Home {}");
             check(FlutterWorkspace.readDart(workspace, "demo/lib/screens/home.dart").equals("class Home {}"), "create nested Dart file");
+            FlutterWorkspace.createMaterialScreen(workspace, "lib/screens/welcome_screen.dart", "WelcomeScreen",
+                    "Welcome $user", "It's a test\nمرحبا", "Continue");
+            String generated = FlutterWorkspace.readDart(workspace, "demo/lib/screens/welcome_screen.dart");
+            check(generated.contains("class WelcomeScreen extends StatelessWidget"), "screen class");
+            check(generated.contains("FilledButton(onPressed: onPressed"), "optional callback");
+            check(generated.contains("Welcome \\$user"), "Dart interpolation escaped");
+            check(generated.contains("It\\'s a test\\nمرحبا"), "Dart text escaped");
+            check(!FlutterWorkspace.materialScreenSource("EmptyScreen", "Title", "Body", "").contains("FilledButton"), "optional button");
+            boolean badClass = false;
+            try { FlutterWorkspace.materialScreenSource("Scaffold", "Title", "Body", ""); }
+            catch (IOException expected) { badClass = true; }
+            check(badClass, "conflicting class name rejected");
             byte[] saved = Files.readAllBytes(workspace.toPath());
             boolean duplicate = false;
             try { FlutterWorkspace.createDart(workspace, "lib/screens/home.dart", "overwrite"); }
