@@ -46,6 +46,7 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
 import mod.sketchlibx.importer.ASProjectImporter;
+import mod.sketchlibx.flutter.FlutterWorkspace;
 import mod.sketchlibx.importer.AndroidStudioProjectInspector;
 import mod.sketchlibx.importer.ImportLogger;
 import mod.sketchlibx.importer.ImportOptions;
@@ -64,6 +65,9 @@ public class AndroidStudioImportActivity extends AppCompatActivity {
     private String repositoryUrl = "";
     private AndroidStudioProjectInspector.Report report;
     private boolean working;
+    private FlutterWorkspace.Report flutterReport;
+    private File pendingFlutterExport;
+    private CharSequence nativeImportLabel;
 
     private ActivityAndroidStudioImportBinding binding;
 
@@ -78,6 +82,25 @@ public class AndroidStudioImportActivity extends AppCompatActivity {
                 if (uri != null) copyTreeAndInspect(uri);
             });
 
+    private final ActivityResultLauncher<String> flutterExportPicker = registerForActivityResult(
+            new ActivityResultContracts.CreateDocument("application/zip"), uri -> {
+                File archive = pendingFlutterExport;
+                pendingFlutterExport = null;
+                if (uri == null || archive == null) return;
+                runWorking("Exporting Flutter workspace…", () -> {
+                    try (InputStream in = new FileInputStream(archive);
+                         OutputStream out = getContentResolver().openOutputStream(uri, "wt")) {
+                        if (out == null) throw new java.io.IOException("Cannot open destination.");
+                        copyStream(in, out, MAX_TREE_BYTES);
+                    }
+                    main.post(() -> {
+                        setWorking(false);
+                        if (binding != null) binding.statusText.setText("Flutter ZIP exported.");
+                        toast("Flutter project exported.");
+                    });
+                });
+            });
+
     @Override
     public void onCreate(@Nullable Bundle state) {
         super.onCreate(state);
@@ -88,6 +111,11 @@ public class AndroidStudioImportActivity extends AppCompatActivity {
     }
 
     private void setupUi() {
+        nativeImportLabel = binding.importButton.getText();
+        binding.toolbar.getMenu().add("Flutter workspaces").setOnMenuItemClickListener(item -> {
+            if (!working) showFlutterWorkspaces();
+            return true;
+        });
         binding.toolbar.setNavigationOnClickListener(v -> {
             if (working) toast("Please wait for the current operation to finish.");
             else finish();
@@ -266,7 +294,9 @@ public class AndroidStudioImportActivity extends AppCompatActivity {
         sourceZip = null;
         if (previous != null) deleteRecursively(previous);
         report = null;
+        flutterReport = null;
         if (binding != null) {
+            binding.importButton.setText(nativeImportLabel);
             binding.importButton.setEnabled(false);
             binding.sourceStatus.setText("Preparing project…");
             binding.detailsCard.setVisibility(View.GONE);
@@ -293,6 +323,22 @@ public class AndroidStudioImportActivity extends AppCompatActivity {
     }
 
     private void inspectStagedZip(File zip, String displayName, String status) throws Exception {
+        updateStatus("Detecting project type…");
+        FlutterWorkspace.Report flutter = FlutterWorkspace.inspect(zip);
+        if (flutter != null) {
+            sourceZip = zip;
+            flutterReport = flutter;
+            main.post(() -> {
+                if (binding == null || isFinishing() || isDestroyed()) return;
+                binding.sourceStatus.setText(status + " · Flutter");
+                binding.detailsCard.setVisibility(View.GONE);
+                binding.statusText.setText("Flutter package detected: " + flutter.dartFiles.size()
+                        + " Dart files. Import keeps the project as a separate editable ZIP workspace; no APK build or block conversion.");
+                binding.importButton.setText("Import Flutter workspace");
+                setWorking(false);
+            });
+            return;
+        }
         updateStatus("Inspecting Android project structure…");
         AndroidStudioProjectInspector.Report result = AndroidStudioProjectInspector.inspect(getApplicationContext(), zip, displayName);
         if (!result.valid) throw new java.io.IOException(result.error);
@@ -357,7 +403,22 @@ public class AndroidStudioImportActivity extends AppCompatActivity {
     }
 
     private void startImport() {
-        if (working || sourceZip == null || report == null || !report.valid || binding == null) return;
+        if (working || sourceZip == null || binding == null) return;
+        if (flutterReport != null) {
+            File selected = sourceZip;
+            runWorking("Importing Flutter workspace…", () -> {
+                File saved = FlutterWorkspace.importArchive(selected, flutterWorkspaceDir());
+                main.post(() -> {
+                    setWorking(false);
+                    if (binding == null || isFinishing() || isDestroyed()) return;
+                    clearPreviousSelection();
+                    binding.statusText.setText("Flutter workspace saved. Open it from the toolbar menu.");
+                    openFlutterWorkspace(saved);
+                });
+            });
+            return;
+        }
+        if (report == null || !report.valid) return;
         ImportOptions options = new ImportOptions();
         options.convertJavaToBlocks = binding.javaToBlocks.isChecked();
         options.convertXmlLayoutsToVisualViews = binding.xmlToViews.isChecked();
@@ -394,6 +455,86 @@ public class AndroidStudioImportActivity extends AppCompatActivity {
         }).execute();
     }
 
+    private File flutterWorkspaceDir() {
+        return new File(getFilesDir(), "flutter_workspaces");
+    }
+
+    private void showFlutterWorkspaces() {
+        List<File> archives = FlutterWorkspace.list(flutterWorkspaceDir());
+        if (archives.isEmpty()) {
+            toast("No Flutter workspaces yet. Select a Flutter ZIP, folder or Git repository.");
+            return;
+        }
+        String[] names = new String[archives.size()];
+        for (int i = 0; i < names.length; i++) {
+            File archive = archives.get(i);
+            names[i] = "Flutter project " + (i + 1) + " · " + new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.ROOT)
+                    .format(new java.util.Date(archive.lastModified()));
+        }
+        new MaterialAlertDialogBuilder(this).setTitle("Flutter workspaces")
+                .setItems(names, (d, i) -> openFlutterWorkspace(archives.get(i)))
+                .setNegativeButton("Close", null).show();
+    }
+
+    private void openFlutterWorkspace(File archive) {
+        new MaterialAlertDialogBuilder(this).setTitle("Flutter workspace")
+                .setItems(new String[]{"Edit Dart source", "Export Flutter ZIP"}, (d, choice) -> {
+                    if (choice == 0) selectDartFile(archive);
+                    else {
+                        pendingFlutterExport = archive;
+                        flutterExportPicker.launch("flutter-project.zip");
+                    }
+                }).setNegativeButton("Close", null).show();
+    }
+
+    private void selectDartFile(File archive) {
+        runWorking("Reading Dart sources…", () -> {
+            FlutterWorkspace.Report flutter = FlutterWorkspace.inspect(archive);
+            if (flutter == null) throw new java.io.IOException("Invalid Flutter workspace.");
+            String[] paths = flutter.dartFiles.toArray(new String[0]);
+            main.post(() -> {
+                setWorking(false);
+                if (binding == null || isFinishing() || isDestroyed()) return;
+                new MaterialAlertDialogBuilder(this).setTitle("Dart files")
+                        .setItems(paths, (d, i) -> editDartFile(archive, paths[i]))
+                        .setNegativeButton("Close", null).show();
+            });
+        });
+    }
+
+    private void editDartFile(File archive, String path) {
+        runWorking("Reading source…", () -> {
+            String source = FlutterWorkspace.readDart(archive, path);
+            main.post(() -> {
+                setWorking(false);
+                if (binding == null || isFinishing() || isDestroyed()) return;
+                android.widget.EditText editor = new android.widget.EditText(this);
+                editor.setTypeface(android.graphics.Typeface.MONOSPACE);
+                editor.setTextSize(13);
+                editor.setGravity(android.view.Gravity.TOP | android.view.Gravity.START);
+                editor.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                        | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                        | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+                editor.setMinLines(12);
+                editor.setMaxLines(20);
+                editor.setText(source);
+                new MaterialAlertDialogBuilder(this).setTitle(path).setView(editor)
+                        .setNegativeButton("Cancel", null)
+                        .setPositiveButton("Save", (d, w) -> {
+                            String edited = editor.getText().toString();
+                            runWorking("Saving Dart source…", () -> {
+                                FlutterWorkspace.writeDart(archive, path, edited);
+                                main.post(() -> {
+                                    setWorking(false);
+                                    if (binding != null) binding.statusText.setText("Dart source saved.");
+                                    toast("Dart source saved.");
+                                });
+                            });
+                        }).show();
+            });
+        });
+    }
+
     private void runWorking(String message, RunnableWithException job) {
         if (working) return;
         setWorking(true);
@@ -426,7 +567,7 @@ public class AndroidStudioImportActivity extends AppCompatActivity {
         binding.progress.setVisibility(active ? View.VISIBLE : View.GONE);
         binding.spinner.setVisibility(active ? View.VISIBLE : View.GONE);
         binding.loadingOverlay.setVisibility(active ? View.VISIBLE : View.GONE);
-        binding.importButton.setEnabled(!active && sourceZip != null && report != null && report.valid);
+        binding.importButton.setEnabled(!active && sourceZip != null && (flutterReport != null || (report != null && report.valid)));
         binding.cloneButton.setEnabled(!active);
         if (active) {
             String message = "Working… Please keep this screen open.";
