@@ -63,6 +63,31 @@ public class FlutterWorkspaceTest {
             catch (IOException expected) { badPubspec = true; }
             check(badPubspec, "Flutter SDK dependency protected");
             check(Arrays.equals(saved, Files.readAllBytes(workspace.toPath())), "failed edits preserve archive");
+            FlutterWorkspace.addGitHubBuildWorkflow(workspace);
+            String workflowPath = "demo/.github/workflows/sketchware-flutter-build.yml";
+            try (ZipFile z = new ZipFile(workspace)) {
+                ZipEntry wf = z.getEntry(workflowPath);
+                check(wf != null, "workflow added at Flutter root");
+                try (InputStream in = z.getInputStream(wf)) {
+                    String yaml = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+                    check(yaml.contains("workflow_dispatch:"), "manual trigger");
+                    check(yaml.contains("flutter pub get"), "dependency install");
+                    check(yaml.contains("flutter build apk --debug"), "debug APK build");
+                    check(yaml.contains("persist-credentials: false"), "no persistent checkout credentials");
+                    check(!yaml.contains("push:") && !yaml.contains("pull_request:"), "no automatic trigger");
+                }
+            }
+            byte[] configured = Files.readAllBytes(workspace.toPath());
+            boolean existingWorkflow = false;
+            try { FlutterWorkspace.addGitHubBuildWorkflow(workspace); }
+            catch (IOException expected) { existingWorkflow = true; }
+            check(existingWorkflow, "existing workflow not overwritten");
+            check(Arrays.equals(configured, Files.readAllBytes(workspace.toPath())), "workflow unchanged");
+            File nonAndroid = zip(temp, "package.zip", Map.of("pubspec.yaml", pubspec, "lib/main.dart", "void main() {}"));
+            boolean noAndroid = false;
+            try { FlutterWorkspace.addGitHubBuildWorkflow(nonAndroid); }
+            catch (IOException expected) { noAndroid = true; }
+            check(noAndroid, "missing Android target rejected");
             check(FlutterWorkspace.list(workspace.getParentFile()).size() == 1, "workspace list");
             File android = zip(temp, "android.zip", Map.of("app/src/main/AndroidManifest.xml", "<manifest/>"));
             check(FlutterWorkspace.inspect(android) == null, "native project routing");
