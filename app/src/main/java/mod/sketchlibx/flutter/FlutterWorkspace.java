@@ -188,12 +188,24 @@ public final class FlutterWorkspace {
     }
 
     public enum WidgetKind { TEXT, BUTTON, INPUT, DIVIDER, SPACER, CARD }
+    public enum ElementAlignment { STRETCH, START, CENTER, END }
     public static final class ScreenElement {
         public final WidgetKind kind;
-        public final String label;
+        public final String label, color;
+        public final int fontSize;
+        public final ElementAlignment alignment;
         public ScreenElement(WidgetKind kind, String label) {
+            this(kind, label, "", 0, ElementAlignment.STRETCH);
+        }
+        public ScreenElement(WidgetKind kind, String label, String color, int fontSize, ElementAlignment alignment) {
             this.kind = Objects.requireNonNull(kind);
             this.label = label == null ? "" : label;
+            this.color = color == null ? "" : color.trim().toUpperCase(Locale.ROOT);
+            this.fontSize = fontSize;
+            this.alignment = Objects.requireNonNull(alignment);
+        }
+        public boolean isStyled() {
+            return !color.isEmpty() || fontSize != 0 || alignment != ElementAlignment.STRETCH;
         }
     }
 
@@ -213,6 +225,7 @@ public final class FlutterWorkspace {
     }
 
     private static final String DESIGN_HEADER = "// sketchware-flutter-design-v1: ";
+    private static final String DESIGN_HEADER_V2 = "// sketchware-flutter-design-v2: ";
     public static String designSource(ScreenDesign design) throws IOException {
         if (design.padding < 0 || design.padding > 64 || design.spacing < 0 || design.spacing > 64)
             throw new IOException("Padding and spacing must be 0–64.");
@@ -221,6 +234,7 @@ public final class FlutterWorkspace {
         if (design.title.length() > 8192) throw new IOException("Title is too long.");
         if (Arrays.asList("Color", "Colors").contains(design.className)) throw new IOException("Choose a different screen class name.");
         String source = composeScreenSource(design.className, design.title, design.elements, design.padding, design.spacing, design.background);
+        boolean styled = design.elements.stream().anyMatch(ScreenElement::isStyled);
         ByteArrayOutputStream buffer = new ByteArrayOutputStream();
         try (DataOutputStream out = new DataOutputStream(buffer)) {
             out.writeUTF(design.className);
@@ -232,25 +246,36 @@ public final class FlutterWorkspace {
             for (ScreenElement e : design.elements) {
                 out.writeUTF(e.kind.name());
                 out.writeUTF(e.label);
+                if (styled) {
+                    out.writeUTF(e.color);
+                    out.writeInt(e.fontSize);
+                    out.writeUTF(e.alignment.name());
+                }
             }
         }
-        return DESIGN_HEADER + Base64.getEncoder().encodeToString(buffer.toByteArray()) + "\n" + source;
+        return (styled ? DESIGN_HEADER_V2 : DESIGN_HEADER) + Base64.getEncoder().encodeToString(buffer.toByteArray()) + "\n" + source;
     }
     /** Only regenerate unchanged files produced by this version of the designer. */
     public static ScreenDesign parseDesign(String source) throws IOException {
-        if (!source.startsWith(DESIGN_HEADER)) throw new IOException("This Dart file has no editable Sketchware design.");
+        boolean styled = source.startsWith(DESIGN_HEADER_V2);
+        String header = styled ? DESIGN_HEADER_V2 : DESIGN_HEADER;
+        if (!source.startsWith(header)) throw new IOException("This Dart file has no editable Sketchware design.");
         if (source.length() > MAX_TEXT) throw new IOException("Design file too large.");
         int newline = source.indexOf('\n');
         if (newline < 0) throw new IOException("Invalid design header.");
         ScreenDesign design;
         try (DataInputStream in = new DataInputStream(new ByteArrayInputStream(
-                Base64.getDecoder().decode(source.substring(DESIGN_HEADER.length(), newline))))) {
+                Base64.getDecoder().decode(source.substring(header.length(), newline))))) {
             String name = in.readUTF(), title = in.readUTF(), background = in.readUTF();
             int padding = in.readInt(), spacing = in.readInt(), count = in.readInt();
             if (count < 1 || count > 100) throw new IOException("Invalid widget count.");
             List<ScreenElement> elements = new ArrayList<>();
-            for (int i = 0; i < count; i++)
-                elements.add(new ScreenElement(WidgetKind.valueOf(in.readUTF()), in.readUTF()));
+            for (int i = 0; i < count; i++) {
+                WidgetKind kind = WidgetKind.valueOf(in.readUTF());
+                String label = in.readUTF();
+                elements.add(styled ? new ScreenElement(kind, label, in.readUTF(), in.readInt(),
+                        ElementAlignment.valueOf(in.readUTF())) : new ScreenElement(kind, label));
+            }
             if (in.read() != -1) throw new IOException("Unexpected design data.");
             design = new ScreenDesign(name, title, background, padding, spacing, elements);
         } catch (IllegalArgumentException e) {
@@ -284,6 +309,9 @@ public final class FlutterWorkspace {
             throw new IOException("Choose a different screen class name.");
         if (elements == null || elements.isEmpty() || elements.size() > 100)
             throw new IOException("Add between 1 and 100 widgets.");
+        boolean hasStyles = elements.stream().anyMatch(ScreenElement::isStyled);
+        if (hasStyles && Arrays.asList("Align", "AlignmentDirectional", "TextStyle", "Color").contains(className))
+            throw new IOException("Choose a different screen class name.");
         StringBuilder dart = new StringBuilder("import 'package:flutter/material.dart';\n\n");
         dart.append("class ").append(className).append(" extends StatelessWidget {\n");
         boolean buttons = elements.stream().anyMatch(e -> e.kind == WidgetKind.BUTTON);
@@ -299,30 +327,66 @@ public final class FlutterWorkspace {
         for (int i = 0; i < elements.size(); i++) {
             ScreenElement e = elements.get(i);
             if (e.label.length() > 8192) throw new IOException("Widget text is too long.");
+            validateElementStyle(e);
             dart.append("            ");
+            if (e.alignment != ElementAlignment.STRETCH)
+                dart.append("Align(alignment: AlignmentDirectional.")
+                    .append(e.alignment == ElementAlignment.START ? "centerStart" :
+                            e.alignment == ElementAlignment.END ? "centerEnd" : "center")
+                    .append(", child: ");
+            String style = elementTextStyle(e);
             switch (e.kind) {
                 case TEXT:
-                    dart.append("Text(").append(dartString(e.label)).append(")");
+                    dart.append("Text(").append(dartString(e.label)).append(style).append(")");
                     break;
                 case BUTTON:
                     dart.append("FilledButton(onPressed: onAction == null ? null : () => onAction!(")
-                        .append(i).append("), child: Text(").append(dartString(e.label)).append("))");
+                        .append(i).append("), child: Text(").append(dartString(e.label)).append(style).append("))");
                     break;
                 case INPUT:
-                    dart.append("TextField(decoration: InputDecoration(labelText: ")
+                    dart.append("TextField(");
+                    if (!style.isEmpty()) dart.append(style.substring(2)).append(", ");
+                    dart.append("decoration: InputDecoration(labelText: ")
                         .append(dartString(e.label)).append(", border: OutlineInputBorder()))");
                     break;
-                case DIVIDER: dart.append("const Divider()"); break;
+                case DIVIDER:
+                    dart.append("const Divider(");
+                    if (!e.color.isEmpty()) dart.append("color: Color(0xFF").append(e.color.substring(1)).append(")");
+                    dart.append(")");
+                    break;
                 case SPACER: dart.append("const SizedBox(height: 24)"); break;
                 case CARD:
                     dart.append("Card(child: Padding(padding: const EdgeInsets.all(16), child: Text(")
-                        .append(dartString(e.label)).append(")))");
+                        .append(dartString(e.label)).append(style).append(")))");
                     break;
             }
+            if (e.alignment != ElementAlignment.STRETCH) dart.append(")");
             dart.append(",\n            const SizedBox(height: ").append(spacing).append("),\n");
         }
         dart.append("          ],\n        ),\n      ),\n    );\n  }\n}\n");
         return dart.toString();
+    }
+
+    private static void validateElementStyle(ScreenElement e) throws IOException {
+        if (!e.color.isEmpty() && !e.color.matches("#[0-9A-F]{6}"))
+            throw new IOException("Widget color must be #RRGGBB or blank.");
+        if (e.fontSize != 0 && (e.fontSize < 8 || e.fontSize > 96))
+            throw new IOException("Font size must be 8–96 or 0 for theme default.");
+        if ((e.kind == WidgetKind.DIVIDER || e.kind == WidgetKind.SPACER) && e.fontSize != 0)
+            throw new IOException("Divider and spacer do not have a font size.");
+        if (e.kind == WidgetKind.SPACER && !e.color.isEmpty())
+            throw new IOException("Spacer does not have a color.");
+        if ((e.kind == WidgetKind.INPUT || e.kind == WidgetKind.DIVIDER || e.kind == WidgetKind.SPACER)
+                && e.alignment != ElementAlignment.STRETCH)
+            throw new IOException("Text fields, dividers and spacers use full width.");
+    }
+    private static String elementTextStyle(ScreenElement e) {
+        if (e.kind == WidgetKind.DIVIDER || e.kind == WidgetKind.SPACER ||
+                (e.color.isEmpty() && e.fontSize == 0)) return "";
+        StringBuilder style = new StringBuilder(", style: const TextStyle(");
+        if (!e.color.isEmpty()) style.append("color: Color(0xFF").append(e.color.substring(1)).append("), ");
+        if (e.fontSize != 0) style.append("fontSize: ").append(e.fontSize).append(", ");
+        return style.append(")").toString();
     }
 
     public static void createComposedScreen(File archive, String path, String className,
