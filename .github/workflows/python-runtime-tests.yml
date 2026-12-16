@@ -1,0 +1,36 @@
+name: Python Android runtime fixture
+on:
+  push:
+    branches: [feature/flutter-workspace]
+    paths:
+      - 'tools/python-runtime/**'
+      - '.github/workflows/python-runtime-tests.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: python-runtime-fixture
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check Python syntax
+        run: python3 -m py_compile tools/python-runtime/main.py
+      - name: Build Python Android APK
+        uses: ArtemSBulgakov/buildozer-action@v1
+        id: buildozer
+        with:
+          workdir: tools/python-runtime
+          buildozer_version: stable
+          command: buildozer android debug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sketchware-python-fixture-debug
+          path: ${{ steps.buildozer.outputs.filename }}
+          if-no-files-found: error
+          retention-days: 7
