@@ -6,7 +6,7 @@ Flutter projects use a separate archive workspace; the Android/Java blocks impor
 1. Open the Android Studio import screen and select a ZIP, folder or Git repository.
 2. A standard Flutter pubspec containing `sdk: flutter` and Dart sources under `lib/` is detected.
 3. Import Flutter workspace. It is saved in the app-private files directory.
-4. Use the toolbar menu **Flutter workspaces** to open saved projects, edit an existing Dart file or export a ZIP through Android's document picker.
+4. Use the toolbar menu **Flutter workspaces** to open saved projects, edit an existing Dart file, create a new Dart file under lib/, edit pubspec.yaml (dependencies and assets manually), or export a ZIP named after the package through Android's document picker. The editor checks that the Flutter SDK declaration remains present; it does not validate all YAML or resolve packages.
 
 A directly selected ZIP is copied byte-for-byte on import. Saving a Dart file recreates the ZIP (entry content for other files is retained, not necessarily archive metadata). Folder/Git imports use the existing preparation pipeline, which excludes build/cache directories and may not preserve all filesystem metadata. Projects in app-private storage are removed when the app is uninstalled; export backups first. No code is executed by the importer.
 
@@ -14,7 +14,7 @@ Limits: 1 GB archive/uncompressed size, 50,000 entries, 1 MB editable text file.
 
 ## Not implemented
 - Flutter/Dart SDK installation, pub get, analyzer/LSP, run, hot reload or APK/AAB/Web build.
-- Visual Flutter widget editor, reverse conversion of arbitrary Dart to blocks, project creation, editing pubspec or adding/removing source files.
+- Visual Flutter widget editor, reverse conversion of arbitrary Dart to blocks, project creation from templates, removing or renaming source files, full YAML validation and automatic dependency resolution.
 - Full Android integration and device regression tests.
 
 ## JVM smoke test
