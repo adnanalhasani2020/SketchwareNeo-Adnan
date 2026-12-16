@@ -256,8 +256,25 @@ public final class GitSourceWorkspace {
     public static void createDesign(File directory, String relative, FlutterWorkspace.ScreenDesign design) throws Exception {
         requireFlutterProject(directory);
         validateDesignPath(relative);
-        byte[] bytes = FlutterWorkspace.designSource(design).getBytes(StandardCharsets.UTF_8);
-        if (bytes.length > MAX_TEXT) throw new IOException("Design exceeds 1 MB.");
+        createTrackedSource(directory, relative, FlutterWorkspace.designSource(design));
+    }
+
+    public static Map<String, FlutterWorkspace.ScreenDesign> routeScreens(File directory) throws Exception {
+        Map<String, FlutterWorkspace.ScreenDesign> available = new LinkedHashMap<>();
+        for (String path : designFiles(directory)) available.put(path, readDesign(directory, path));
+        return available;
+    }
+    public static void createRouteEntry(File directory, String relative, Map<String,String> routes,
+                                         String homeRoute) throws Exception {
+        requireFlutterProject(directory);
+        if (relative == null || !relative.matches("lib/[a-z][a-z0-9_]*\\.dart") || "lib/main.dart".equals(relative))
+            throw new IOException("Choose a new entry file directly under lib/, not main.dart.");
+        createTrackedSource(directory, relative, FlutterWorkspace.routeEntrySource(routeScreens(directory), routes, homeRoute));
+    }
+
+    private static void createTrackedSource(File directory, String relative, String source) throws Exception {
+        byte[] bytes = source.getBytes(StandardCharsets.UTF_8);
+        if (bytes.length > MAX_TEXT) throw new IOException("Source exceeds 1 MB.");
         Path path = safePath(directory, relative);
         try (Git git = Git.open(directory)) {
             if (git.getRepository().readDirCache().getEntry(relative) != null)
