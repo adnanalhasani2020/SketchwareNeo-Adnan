@@ -495,12 +495,13 @@ public class AndroidStudioImportActivity extends AppCompatActivity {
                 setWorking(false);
                 if (binding == null || isFinishing() || isDestroyed()) return;
                 new MaterialAlertDialogBuilder(this).setTitle(info.packageName)
-                        .setItems(new String[]{"Edit Dart source", "Create Dart file", "Create Material screen", "Edit pubspec.yaml (packages/assets)", "Prepare GitHub APK build", "Export Flutter ZIP"}, (d, choice) -> {
+                        .setItems(new String[]{"Edit Dart source", "Create Dart file", "Create Material screen", "Compose Flutter screen", "Edit pubspec.yaml (packages/assets)", "Prepare GitHub APK build", "Export Flutter ZIP"}, (d, choice) -> {
                             if (choice == 0) selectDartFile(archive);
                             else if (choice == 1) createDartFile(archive);
                             else if (choice == 2) createMaterialScreen(archive);
-                            else if (choice == 3) editDartFile(archive, null);
-                            else if (choice == 4) prepareGitHubBuild(archive);
+                            else if (choice == 3) composeFlutterScreen(archive);
+                            else if (choice == 4) editDartFile(archive, null);
+                            else if (choice == 5) prepareGitHubBuild(archive);
                             else {
                                 pendingFlutterExport = archive;
                                 flutterExportPicker.launch(info.packageName + ".zip");
@@ -508,6 +509,162 @@ public class AndroidStudioImportActivity extends AppCompatActivity {
                         }).setNegativeButton("Close", null).show();
             });
         });
+    }
+
+    private void composeFlutterScreen(File archive) {
+        android.widget.LinearLayout fields = new android.widget.LinearLayout(this);
+        fields.setOrientation(android.widget.LinearLayout.VERTICAL);
+        int pad = (int) (16 * getResources().getDisplayMetrics().density);
+        fields.setPadding(pad, 0, pad, 0);
+        android.widget.EditText path = screenField(fields, "Dart file path", "lib/screens/composed_screen.dart");
+        android.widget.EditText className = screenField(fields, "Widget class", "ComposedScreen");
+        android.widget.EditText title = screenField(fields, "App bar title", "Home");
+        java.util.ArrayList<FlutterWorkspace.ScreenElement> elements = new java.util.ArrayList<>();
+        android.widget.LinearLayout rows = new android.widget.LinearLayout(this);
+        rows.setOrientation(android.widget.LinearLayout.VERTICAL);
+        fields.addView(rows);
+        android.widget.Button add = new android.widget.Button(this);
+        add.setText("Add widget");
+        fields.addView(add);
+        Runnable refresh = () -> refreshComposerRows(rows, elements);
+        add.setOnClickListener(v -> {
+            if (elements.size() >= 100) {
+                android.widget.Toast.makeText(this, "Maximum 100 widgets", android.widget.Toast.LENGTH_SHORT).show();
+                return;
+            }
+            FlutterWorkspace.WidgetKind[] kinds = FlutterWorkspace.WidgetKind.values();
+            String[] names = new String[kinds.length];
+            for (int i = 0; i < kinds.length; i++) names[i] = widgetLabel(kinds[i]);
+            new MaterialAlertDialogBuilder(this).setTitle("Add widget")
+                    .setItems(names, (d, which) -> {
+                        FlutterWorkspace.WidgetKind kind = kinds[which];
+                        if (kind == FlutterWorkspace.WidgetKind.DIVIDER || kind == FlutterWorkspace.WidgetKind.SPACER) {
+                            elements.add(new FlutterWorkspace.ScreenElement(kind, ""));
+                            refresh.run();
+                        } else {
+                            editComposerLabel(kind, "", label -> {
+                                elements.add(new FlutterWorkspace.ScreenElement(kind, label));
+                                refresh.run();
+                            });
+                        }
+                    }).show();
+        });
+        android.widget.ScrollView scroll = new android.widget.ScrollView(this);
+        scroll.addView(fields);
+        androidx.appcompat.app.AlertDialog dialog = new MaterialAlertDialogBuilder(this)
+                .setTitle("Compose Flutter screen")
+                .setMessage("Add, edit and reorder widgets. This generates a separate Dart screen, not a live Flutter preview.")
+                .setView(scroll).setNegativeButton("Cancel", null).setPositiveButton("Generate", null).create();
+        dialog.setOnShowListener(ignored -> dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener(v -> {
+            String relative = path.getText().toString().trim();
+            String name = className.getText().toString().trim();
+            String heading = title.getText().toString();
+            java.util.List<FlutterWorkspace.ScreenElement> snapshot = new java.util.ArrayList<>(elements);
+            try {
+                FlutterWorkspace.composeScreenSource(name, heading, snapshot);
+            } catch (java.io.IOException e) {
+                android.widget.Toast.makeText(this, e.getMessage(), android.widget.Toast.LENGTH_LONG).show();
+                return;
+            }
+            if (!relative.matches("lib/(?:[a-z][a-z0-9_]*/)*[a-z][a-z0-9_]*\\.dart")) {
+                path.setError("Use a Dart file path under lib/");
+                return;
+            }
+            dialog.dismiss();
+            runWorking("Generating Flutter screen…", () -> {
+                FlutterWorkspace.createComposedScreen(archive, relative, name, heading, snapshot);
+                FlutterWorkspace.Report info = FlutterWorkspace.inspect(archive);
+                main.post(() -> {
+                    setWorking(false);
+                    if (binding == null || isFinishing() || isDestroyed()) return;
+                    editDartFile(archive, info.root + relative);
+                });
+            });
+        }));
+        refresh.run();
+        dialog.show();
+    }
+
+    private String widgetLabel(FlutterWorkspace.WidgetKind kind) {
+        switch (kind) {
+            case TEXT: return "Text";
+            case BUTTON: return "Button";
+            case INPUT: return "Text field";
+            case DIVIDER: return "Divider";
+            case SPACER: return "Space";
+            case CARD: return "Card";
+            default: return kind.name();
+        }
+    }
+
+    private void editComposerLabel(FlutterWorkspace.WidgetKind kind, String existing,
+                                   java.util.function.Consumer<String> onSave) {
+        android.widget.EditText input = new android.widget.EditText(this);
+        input.setText(existing);
+        input.setHint("Text or label");
+        new MaterialAlertDialogBuilder(this).setTitle(widgetLabel(kind)).setView(input)
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Save", (d, w) -> onSave.accept(input.getText().toString())).show();
+    }
+
+    private void refreshComposerRows(android.widget.LinearLayout rows,
+                                     java.util.ArrayList<FlutterWorkspace.ScreenElement> elements) {
+        rows.removeAllViews();
+        if (elements.isEmpty()) {
+            android.widget.TextView empty = new android.widget.TextView(this);
+            empty.setText("No widgets yet.");
+            rows.addView(empty);
+        }
+        for (int i = 0; i < elements.size(); i++) {
+            final int index = i;
+            FlutterWorkspace.ScreenElement element = elements.get(i);
+            android.widget.LinearLayout row = new android.widget.LinearLayout(this);
+            row.setOrientation(android.widget.LinearLayout.HORIZONTAL);
+            row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+            android.widget.TextView label = new android.widget.TextView(this);
+            label.setText(widgetLabel(element.kind) + (element.label.isEmpty() ? "" : ": " + element.label));
+            label.setMaxLines(2);
+            row.addView(label, new android.widget.LinearLayout.LayoutParams(0, -2, 1));
+            label.setOnClickListener(v -> {
+                if (element.kind == FlutterWorkspace.WidgetKind.DIVIDER || element.kind == FlutterWorkspace.WidgetKind.SPACER) return;
+                editComposerLabel(element.kind, element.label, value -> {
+                    elements.set(index, new FlutterWorkspace.ScreenElement(element.kind, value));
+                    refreshComposerRows(rows, elements);
+                });
+            });
+            android.widget.Button up = composerButton("↑", "Move up");
+            up.setEnabled(index > 0);
+            up.setOnClickListener(v -> {
+                java.util.Collections.swap(elements, index, index - 1);
+                refreshComposerRows(rows, elements);
+            });
+            row.addView(up);
+            android.widget.Button down = composerButton("↓", "Move down");
+            down.setEnabled(index < elements.size() - 1);
+            down.setOnClickListener(v -> {
+                java.util.Collections.swap(elements, index, index + 1);
+                refreshComposerRows(rows, elements);
+            });
+            row.addView(down);
+            android.widget.Button remove = composerButton("×", "Remove widget");
+            remove.setOnClickListener(v -> {
+                elements.remove(index);
+                refreshComposerRows(rows, elements);
+            });
+            row.addView(remove);
+            rows.addView(row);
+        }
+    }
+
+    private android.widget.Button composerButton(String text, String description) {
+        android.widget.Button button = new android.widget.Button(this);
+        button.setText(text);
+        button.setContentDescription(description);
+        button.setMinWidth(0);
+        button.setMinimumWidth(0);
+        int width = (int) (48 * getResources().getDisplayMetrics().density);
+        button.setLayoutParams(new android.widget.LinearLayout.LayoutParams(width, -2));
+        return button;
     }
 
     private void createMaterialScreen(File archive) {
