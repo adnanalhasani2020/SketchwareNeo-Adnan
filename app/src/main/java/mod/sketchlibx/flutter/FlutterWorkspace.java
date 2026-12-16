@@ -27,6 +27,22 @@ public final class FlutterWorkspace {
     public static Report inspect(File archive) throws IOException {
         if (archive.length() > MAX_BYTES) throw new IOException("Archive exceeds 1 GB.");
         try (ZipFile zip = new ZipFile(archive)) {
+            // Leave non-Flutter archives to the existing Android importer.
+            boolean flutterCandidate = false;
+            Enumeration<? extends ZipEntry> probe = zip.entries();
+            int scanned = 0;
+            while (probe.hasMoreElements()) {
+                ZipEntry e = probe.nextElement();
+                if (++scanned > MAX_ENTRIES) throw new IOException("Too many archive entries.");
+                String name = e.getName();
+                if (!e.isDirectory() && (name.equals("pubspec.yaml") || name.endsWith("/pubspec.yaml"))
+                        && e.getSize() >= 0 && e.getSize() <= MAX_TEXT
+                        && FLUTTER.matcher(readText(zip, e)).find()) {
+                    flutterCandidate = true;
+                    break;
+                }
+            }
+            if (!flutterCandidate) return null;
             Set<String> names = new HashSet<>();
             List<String> roots = new ArrayList<>(), darts = new ArrayList<>();
             long bytes = 0;
