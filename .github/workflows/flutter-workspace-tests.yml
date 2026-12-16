@@ -1,0 +1,26 @@
+name: Flutter workspace smoke test
+on:
+  push:
+    branches: [feature/flutter-workspace]
+  pull_request:
+    paths:
+      - 'app/src/main/java/mod/sketchlibx/flutter/**'
+      - 'tools/flutter-workspace/**'
+      - '.github/workflows/flutter-workspace-tests.yml'
+permissions:
+  contents: read
+jobs:
+  smoke-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - run: |
+          OUT=$(mktemp -d)
+          javac -d "$OUT" app/src/main/java/mod/sketchlibx/flutter/FlutterWorkspace.java app/src/main/java/mod/sketchlibx/flutter/DartLogic.java tools/flutter-workspace/FlutterWorkspaceTest.java tools/flutter-workspace/DartLogicTest.java app/src/main/java/mod/sketchlibx/flutter/PubspecPackages.java tools/flutter-workspace/PubspecPackagesTest.java
+          java -cp "$OUT" FlutterWorkspaceTest
+          java -cp "$OUT" DartLogicTest
+          java -cp "$OUT" PubspecPackagesTest

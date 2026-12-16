@@ -1,0 +1,46 @@
+name: Python Android runtime fixture
+on:
+  push:
+    branches: [feature/flutter-workspace]
+    paths:
+      - 'tools/python-runtime/**'
+      - '.github/workflows/python-runtime-tests.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: python-runtime-fixture
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check Python syntax
+        run: python3 -m py_compile tools/python-runtime/main.py
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install Android build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y git zip unzip autoconf automake libtool pkg-config zlib1g-dev libncurses-dev cmake libffi-dev libssl-dev libltdl-dev
+          python -m pip install "buildozer==1.5.0" "Cython==0.29.36" virtualenv setuptools
+      - name: Build Python Android APK
+        working-directory: tools/python-runtime
+        env:
+          APP_ANDROID_ACCEPT_SDK_LICENSE: 'True'
+        run: buildozer android debug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sketchware-python-fixture-debug
+          path: tools/python-runtime/bin/*.apk
+          if-no-files-found: error
+          retention-days: 7
