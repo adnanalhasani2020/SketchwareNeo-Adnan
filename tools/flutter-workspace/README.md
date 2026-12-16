@@ -24,6 +24,9 @@ Use **Prepare GitHub APK build** to add a manual GitHub Actions workflow to the 
 ## Reopenable screen designs
 New composed screens include versioned design metadata in a Dart comment. Choose **Reopen composed screen** and select the generated Dart file to edit its widgets, app-bar title, background color, screen padding and widget spacing. Reopening is only supported for unchanged files produced with this metadata; the designer refuses manually edited or stale source instead of overwriting it. Older screens and arbitrary imported Dart remain editable as code only. Background is optional #RRGGBB, padding and spacing range from 0 to 64 logical pixels. Export retains the metadata.
 
+## Widget properties
+Tap an item in the composer to edit its text, text color (#RRGGBB), font size (8–96, or 0 for theme default) and directional alignment (full width/start/center/end for text, buttons and cards). Text fields stay full width; dividers support line color; spacers have no text styling. Styled designs use v2 metadata, while unchanged v1 designs still reopen and can be upgraded without rewriting unrelated project files. Styles are generated into Dart; no live Flutter runtime is embedded.
+
 ## Not implemented
 - Flutter/Dart SDK installation, pub get, analyzer/LSP, run, hot reload or local APK/AAB/Web build.
 - Drag-and-drop Flutter widget editor, reverse conversion of arbitrary Dart to blocks, project creation from templates, removing or renaming source files, full YAML validation and automatic dependency resolution.
