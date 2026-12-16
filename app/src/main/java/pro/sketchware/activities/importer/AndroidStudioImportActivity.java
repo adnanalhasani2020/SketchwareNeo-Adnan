@@ -495,11 +495,12 @@ public class AndroidStudioImportActivity extends AppCompatActivity {
                 setWorking(false);
                 if (binding == null || isFinishing() || isDestroyed()) return;
                 new MaterialAlertDialogBuilder(this).setTitle(info.packageName)
-                        .setItems(new String[]{"Edit Dart source", "Create Dart file", "Edit pubspec.yaml (packages/assets)", "Prepare GitHub APK build", "Export Flutter ZIP"}, (d, choice) -> {
+                        .setItems(new String[]{"Edit Dart source", "Create Dart file", "Create Material screen", "Edit pubspec.yaml (packages/assets)", "Prepare GitHub APK build", "Export Flutter ZIP"}, (d, choice) -> {
                             if (choice == 0) selectDartFile(archive);
                             else if (choice == 1) createDartFile(archive);
-                            else if (choice == 2) editDartFile(archive, null);
-                            else if (choice == 3) prepareGitHubBuild(archive);
+                            else if (choice == 2) createMaterialScreen(archive);
+                            else if (choice == 3) editDartFile(archive, null);
+                            else if (choice == 4) prepareGitHubBuild(archive);
                             else {
                                 pendingFlutterExport = archive;
                                 flutterExportPicker.launch(info.packageName + ".zip");
@@ -507,6 +508,65 @@ public class AndroidStudioImportActivity extends AppCompatActivity {
                         }).setNegativeButton("Close", null).show();
             });
         });
+    }
+
+    private void createMaterialScreen(File archive) {
+        android.widget.LinearLayout fields = new android.widget.LinearLayout(this);
+        fields.setOrientation(android.widget.LinearLayout.VERTICAL);
+        int pad = (int) (16 * getResources().getDisplayMetrics().density);
+        fields.setPadding(pad, 0, pad, 0);
+        android.widget.EditText path = screenField(fields, "Dart file path", "lib/screens/home_screen.dart");
+        android.widget.EditText className = screenField(fields, "Widget class", "HomeScreen");
+        android.widget.EditText title = screenField(fields, "App bar title", "Home");
+        android.widget.EditText body = screenField(fields, "Body text", "Welcome");
+        android.widget.EditText button = screenField(fields, "Optional button label", "Continue");
+        android.widget.ScrollView scroll = new android.widget.ScrollView(this);
+        scroll.addView(fields);
+        androidx.appcompat.app.AlertDialog dialog = new MaterialAlertDialogBuilder(this)
+                .setTitle("Create Flutter Material screen")
+                .setMessage("Creates a new Dart widget. The existing app entry point and navigation are not changed.")
+                .setView(scroll)
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Create", null).create();
+        dialog.setOnShowListener(ignored -> dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener(v -> {
+            String relative = path.getText().toString().trim();
+            String name = className.getText().toString().trim();
+            String screenTitle = title.getText().toString();
+            String screenBody = body.getText().toString();
+            String screenButton = button.getText().toString();
+            try {
+                FlutterWorkspace.materialScreenSource(name, screenTitle, screenBody, screenButton);
+            } catch (java.io.IOException e) {
+                className.setError(e.getMessage());
+                return;
+            }
+            if (!relative.matches("lib/(?:[a-z][a-z0-9_]*/)*[a-z][a-z0-9_]*\\.dart")) {
+                path.setError("Use a Dart file path under lib/");
+                return;
+            }
+            dialog.dismiss();
+            runWorking("Generating Flutter screen…", () -> {
+                FlutterWorkspace.createMaterialScreen(archive, relative, name, screenTitle, screenBody, screenButton);
+                FlutterWorkspace.Report info = FlutterWorkspace.inspect(archive);
+                main.post(() -> {
+                    setWorking(false);
+                    if (binding == null || isFinishing() || isDestroyed()) return;
+                    editDartFile(archive, info.root + relative);
+                });
+            });
+        }));
+        dialog.show();
+    }
+
+    private android.widget.EditText screenField(android.widget.LinearLayout fields, String label, String value) {
+        android.widget.TextView caption = new android.widget.TextView(this);
+        caption.setText(label);
+        fields.addView(caption);
+        android.widget.EditText input = new android.widget.EditText(this);
+        input.setSingleLine(true);
+        input.setText(value);
+        fields.addView(input);
+        return input;
     }
 
     private void selectDartFile(File archive) {
