@@ -330,6 +330,85 @@ public final class FlutterWorkspace {
         createDart(archive, path, designSource(design));
     }
 
+    /** Find unchanged composer-generated screens in lib/ only. */
+    public static Map<String, ScreenDesign> findRouteScreens(File archive) throws IOException {
+        Report report = requireReport(archive);
+        Map<String, ScreenDesign> screens = new LinkedHashMap<>();
+        try (ZipFile zip = new ZipFile(archive)) {
+            for (String path : report.dartFiles) {
+                if (!path.startsWith(report.root + "lib/")) continue;
+                ZipEntry entry = zip.getEntry(path);
+                if (entry == null || entry.getSize() > MAX_TEXT) continue;
+                // Probe the header before reading the entire source.
+                try (InputStream in = zip.getInputStream(entry)) {
+                    byte[] prefix = new byte[32];
+                    int offset = 0;
+                    while (offset < prefix.length) {
+                        int n = in.read(prefix, offset, prefix.length - offset);
+                        if (n < 0) break;
+                        offset += n;
+                    }
+                    if (!new String(prefix, 0, offset, StandardCharsets.UTF_8)
+                            .startsWith("// sketchware-flutter-design-")) continue;
+                }
+                try {
+                    ScreenDesign design = parseDesign(readText(zip, entry));
+                    screens.put(path.substring(report.root.length()), design);
+                } catch (IOException ignored) {
+                    // Modified or unsupported generated code remains source-only.
+                }
+            }
+        }
+        return Collections.unmodifiableMap(screens);
+    }
+
+    /** Generate a separate executable entry point; do not replace the original main.dart. */
+    public static synchronized void createRouteEntry(File archive, String relativePath,
+                    Map<String, String> routes, String homeRoute) throws IOException {
+        if (relativePath == null || !relativePath.matches("lib/[a-z][a-z0-9_]*\\.dart")
+                || relativePath.equals("lib/main.dart"))
+            throw new IOException("Choose a new entry file directly under lib/, not main.dart.");
+        Map<String, ScreenDesign> available = findRouteScreens(archive);
+        if (routes == null || routes.isEmpty() || routes.size() > 100 || !routes.containsKey(homeRoute))
+            throw new IOException("Select 1–100 screens and a home route.");
+        Set<String> usedFiles = new HashSet<>();
+        for (Map.Entry<String, String> entry : routes.entrySet()) {
+            String route = entry.getKey(), file = entry.getValue();
+            if (route == null || !route.matches("/[A-Za-z0-9_-]{1,127}"))
+                throw new IOException("Use a simple route such as /settings (slash, letters, numbers, _ or -).");
+            if (!available.containsKey(file) || !usedFiles.add(file))
+                throw new IOException("Select an unchanged generated screen once per route.");
+            for (ScreenElement e : available.get(file).elements)
+                if (e.action == ButtonAction.NAVIGATE && !"/".equals(e.actionArgument)
+                        && !routes.containsKey(e.actionArgument))
+                    throw new IOException("Unregistered route " + e.actionArgument + " in " + file);
+        }
+        StringBuilder dart = new StringBuilder("import 'package:flutter/material.dart';\n");
+        Map<String, String> aliases = new LinkedHashMap<>();
+        int i = 0;
+        for (String file : routes.values()) {
+            String alias = "screen" + i++;
+            aliases.put(file, alias);
+            dart.append("import ").append(dartString(file.substring("lib/".length())))
+                .append(" as ").append(alias).append(";\n");
+        }
+        dart.append("\nvoid main() => runApp(const SketchwareGeneratedApp());\n\n");
+        dart.append("class SketchwareGeneratedApp extends StatelessWidget {\n")
+            .append("  const SketchwareGeneratedApp({super.key});\n")
+            .append("  @override\n  Widget build(BuildContext context) {\n")
+            .append("    return MaterialApp(\n      initialRoute: '/',\n      routes: {\n");
+        String homeFile = routes.get(homeRoute);
+        dart.append("        '/': (context) => ").append(aliases.get(homeFile)).append(".")
+            .append(available.get(homeFile).className).append("(),\n");
+        for (Map.Entry<String, String> entry : routes.entrySet()) {
+            String file = entry.getValue();
+            dart.append("        ").append(dartString(entry.getKey())).append(": (context) => ")
+                .append(aliases.get(file)).append(".").append(available.get(file).className).append("(),\n");
+        }
+        dart.append("      },\n    );\n  }\n}\n");
+        createDart(archive, relativePath, dart.toString());
+    }
+
     /** Generate an ordered, scrollable screen. Button actions are supplied by the caller. */
     public static String composeScreenSource(String className, String title, List<ScreenElement> elements) throws IOException {
         return composeScreenSource(className, title, elements, 16, 12, "", false);
