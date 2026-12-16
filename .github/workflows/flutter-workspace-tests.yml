@@ -20,6 +20,7 @@ jobs:
           java-version: '17'
       - run: |
           OUT=$(mktemp -d)
-          javac -d "$OUT" app/src/main/java/mod/sketchlibx/flutter/FlutterWorkspace.java app/src/main/java/mod/sketchlibx/flutter/DartLogic.java tools/flutter-workspace/FlutterWorkspaceTest.java tools/flutter-workspace/DartLogicTest.java
+          javac -d "$OUT" app/src/main/java/mod/sketchlibx/flutter/FlutterWorkspace.java app/src/main/java/mod/sketchlibx/flutter/DartLogic.java tools/flutter-workspace/FlutterWorkspaceTest.java tools/flutter-workspace/DartLogicTest.java app/src/main/java/mod/sketchlibx/flutter/PubspecPackages.java tools/flutter-workspace/PubspecPackagesTest.java
           java -cp "$OUT" FlutterWorkspaceTest
           java -cp "$OUT" DartLogicTest
+          java -cp "$OUT" PubspecPackagesTest
