@@ -551,6 +551,10 @@ public class AndroidStudioImportActivity extends AppCompatActivity {
         android.widget.EditText spacing = screenField(fields, "Widget spacing (0–64)", original == null ? "12" : String.valueOf(original.spacing));
         padding.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
         spacing.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        android.widget.CheckBox interactive = new android.widget.CheckBox(this);
+        interactive.setText("Interactive form: retain input and toggle values");
+        interactive.setChecked(original == null || original.interactive);
+        fields.addView(interactive);
         java.util.ArrayList<FlutterWorkspace.ScreenElement> elements = new java.util.ArrayList<>();
         if (original != null) elements.addAll(original.elements);
         android.widget.LinearLayout rows = new android.widget.LinearLayout(this);
@@ -593,7 +597,7 @@ public class AndroidStudioImportActivity extends AppCompatActivity {
         scroll.addView(fields);
         androidx.appcompat.app.AlertDialog dialog = new MaterialAlertDialogBuilder(this)
                 .setTitle("Compose Flutter screen")
-                .setMessage("Add, edit and reorder widgets. For nested layouts add Row or Column, then its children, then End group. Switches and checkboxes are static until wired to application state.")
+                .setMessage("Add, edit and reorder widgets. Close each Row or Column with End group. Interactive form mode generates local state and optional submit callbacks; connect callbacks in Dart.")
                 .setView(scroll).setNegativeButton("Cancel", null).setPositiveButton("Generate", null).create();
         dialog.setOnShowListener(ignored -> dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener(v -> {
             String relative = path.getText().toString().trim();
@@ -604,7 +608,7 @@ public class AndroidStudioImportActivity extends AppCompatActivity {
             try {
                 design = new FlutterWorkspace.ScreenDesign(name, heading, background.getText().toString(),
                         Integer.parseInt(padding.getText().toString().trim()),
-                        Integer.parseInt(spacing.getText().toString().trim()), snapshot);
+                        Integer.parseInt(spacing.getText().toString().trim()), snapshot, interactive.isChecked());
                 FlutterWorkspace.designSource(design);
             } catch (NumberFormatException e) {
                 android.widget.Toast.makeText(this, "Enter valid padding and spacing numbers.", android.widget.Toast.LENGTH_LONG).show();
