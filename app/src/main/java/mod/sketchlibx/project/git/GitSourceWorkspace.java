@@ -242,17 +242,24 @@ public final class GitSourceWorkspace {
                     run: |
                       test -f buildozer.spec
                       test -f main.py
-                  - name: Build Python Android APK using Buildozer
-                    uses: ArtemSBulgakov/buildozer-action@v1
-                    id: buildozer
+                  - uses: actions/setup-java@v4
                     with:
-                      workdir: .
-                      buildozer_version: stable
-                      command: buildozer android debug
+                      distribution: temurin
+                      java-version: '17'
+                  - uses: actions/setup-python@v5
+                    with:
+                      python-version: '3.11'
+                  - name: Install Android build dependencies
+                    run: |
+                      sudo apt-get update
+                      sudo apt-get install -y git zip unzip autoconf automake libtool pkg-config zlib1g-dev libncurses-dev cmake libffi-dev libssl-dev
+                      python -m pip install "buildozer==1.5.0" "Cython==0.29.36" virtualenv setuptools
+                  - name: Build Python Android APK using Buildozer
+                    run: buildozer android debug
                   - uses: actions/upload-artifact@v4
                     with:
                       name: python-debug-apk
-                      path: ${{ steps.buildozer.outputs.filename }}
+                      path: bin/*.apk
                       if-no-files-found: error
                       retention-days: 7
             """;
