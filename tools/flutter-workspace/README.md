@@ -39,6 +39,9 @@ In interactive form mode, tap a button in the composer and choose App callback, 
 ## App navigation entry
 Choose **Generate app navigation**, assign distinct named routes to unchanged composer-generated screens, and select a start screen. Blank routes exclude screens. The generator checks that navigation buttons reference registered routes, creates a separate entry such as lib/sketchware_app.dart and never overwrites main.dart or an existing file. The generated MaterialApp registers `/` as the start screen and the selected named routes. Run with `flutter run -t lib/sketchware_app.dart` or build with `flutter build apk -t lib/sketchware_app.dart` using an installed Flutter SDK. App callback actions still need host wiring. The existing GitHub build template defaults to main.dart; change its target explicitly to build the generated entry. Arbitrary imported Dart screens are not automatically discovered.
 
+## Dart logic composer
+Choose **Compose Dart logic** to create a new standalone numeric Dart function. Add, edit, reorder or delete Parameter, Variable, Set, Add, Subtract, Multiply, If greater, If equal, Else, Repeat and End blocks. Parameters must come first; variable declarations are restricted to the outer function. Operands are numeric literals or declared variables. Repeats and nesting are bounded. Enter a return variable or number and generate a new Dart file under lib/. The generated function can be imported and called from a Flutter callback manually. This is an ordered numeric block editor, not a general Dart parser, visual event-binding system or round-trip editor for arbitrary Dart source.
+
 ## Not implemented
 - Flutter/Dart SDK installation, pub get, analyzer/LSP, run, hot reload or local APK/AAB/Web build.
 - Drag-and-drop Flutter widget editor, reverse conversion of arbitrary Dart to blocks, project creation from templates, removing or renaming source files, full YAML validation and automatic dependency resolution.
