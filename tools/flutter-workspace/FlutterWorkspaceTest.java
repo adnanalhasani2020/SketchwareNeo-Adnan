@@ -79,6 +79,29 @@ public class FlutterWorkspaceTest {
             try { FlutterWorkspace.composeScreenSource("EmptyScreen", "", Collections.emptyList()); }
             catch (IOException expected) { emptyLayout = true; }
             check(emptyLayout, "empty layout rejected");
+            String designPath = "demo/lib/screens/composed_screen.dart";
+            FlutterWorkspace.ScreenDesign initial = FlutterWorkspace.readDesign(workspace, designPath);
+            check(initial.elements.size() == 6 && initial.padding == 16, "saved design roundtrip");
+            FlutterWorkspace.ScreenDesign changed = new FlutterWorkspace.ScreenDesign(initial.className,
+                    "واجهة جديدة", "#aabbcc", 24, 8, initial.elements);
+            FlutterWorkspace.saveDesign(workspace, designPath, initial, changed);
+            String styled = FlutterWorkspace.readDart(workspace, designPath);
+            check(styled.contains("Color(0xFFAABBCC)") && styled.contains("EdgeInsets.all(24)")
+                    && styled.contains("SizedBox(height: 8)"), "design style generated");
+            check(FlutterWorkspace.readDesign(workspace, designPath).title.equals("واجهة جديدة"), "design reload");
+            byte[] beforeConflict = Files.readAllBytes(workspace.toPath());
+            boolean staleDesign = false;
+            try { FlutterWorkspace.saveDesign(workspace, designPath, initial, changed); }
+            catch (IOException expected) { staleDesign = true; }
+            check(staleDesign && Arrays.equals(beforeConflict, Files.readAllBytes(workspace.toPath())), "stale design rejected");
+            boolean editedDesign = false;
+            try { FlutterWorkspace.parseDesign(styled + "// manual edit\n"); }
+            catch (IOException expected) { editedDesign = true; }
+            check(editedDesign, "manual edits protected");
+            boolean invalidColor = false;
+            try { FlutterWorkspace.designSource(new FlutterWorkspace.ScreenDesign("HomeScreen", "", "#nope", 16, 12, layout)); }
+            catch (IOException expected) { invalidColor = true; }
+            check(invalidColor, "invalid background rejected");
             byte[] saved = Files.readAllBytes(workspace.toPath());
             boolean duplicate = false;
             try { FlutterWorkspace.createDart(workspace, "lib/screens/home.dart", "overwrite"); }
