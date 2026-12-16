@@ -8,6 +8,8 @@ on:
       - 'tools/flutter-workspace/GitSourceWorkspaceTest.java'
       - 'app/src/main/java/mod/sketchlibx/project/git/GitHubBuildClient.java'
       - 'tools/flutter-workspace/GitHubBuildClientTest.java'
+      - 'app/src/main/java/mod/sketchlibx/project/git/LocalSourceBuild.java'
+      - 'tools/flutter-workspace/LocalSourceBuildTest.java'
       - 'tools/flutter-workspace/git-test-pom.xml'
       - '.github/workflows/git-source-workspace-tests.yml'
   workflow_dispatch:
@@ -34,6 +36,7 @@ jobs:
           done
           test -s "$OUT/classpath"
           CP=$(cat "$OUT/classpath")
-          javac -cp "$CP" -d "$OUT" app/src/main/java/mod/sketchlibx/flutter/FlutterWorkspace.java app/src/main/java/mod/sketchlibx/project/git/GitSourceWorkspace.java tools/flutter-workspace/GitSourceWorkspaceTest.java app/src/main/java/mod/sketchlibx/project/git/GitHubBuildClient.java tools/flutter-workspace/GitHubBuildClientTest.java
+          javac -cp "$CP" -d "$OUT" app/src/main/java/mod/sketchlibx/flutter/FlutterWorkspace.java app/src/main/java/mod/sketchlibx/project/git/GitSourceWorkspace.java tools/flutter-workspace/GitSourceWorkspaceTest.java app/src/main/java/mod/sketchlibx/project/git/GitHubBuildClient.java tools/flutter-workspace/GitHubBuildClientTest.java app/src/main/java/mod/sketchlibx/project/git/LocalSourceBuild.java tools/flutter-workspace/LocalSourceBuildTest.java
           java -cp "$OUT:$CP" GitSourceWorkspaceTest
           java -cp "$OUT:$CP" GitHubBuildClientTest
+          java -cp "$OUT:$CP" LocalSourceBuildTest
