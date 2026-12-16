@@ -705,6 +705,24 @@ public class AndroidStudioImportActivity extends AppCompatActivity {
         align.setSelection(element.alignment.ordinal());
         align.setEnabled(alignable);
         fields.addView(align);
+        boolean isButton = element.kind == FlutterWorkspace.WidgetKind.BUTTON;
+        android.widget.TextView actionLabel = new android.widget.TextView(this);
+        actionLabel.setText("Button action (interactive form mode)");
+        android.widget.Spinner action = new android.widget.Spinner(this);
+        android.widget.ArrayAdapter<String> actionAdapter = new android.widget.ArrayAdapter<>(this,
+                android.R.layout.simple_spinner_item, new String[]{"App callback", "Show message", "Reset form", "Open named route"});
+        actionAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        action.setAdapter(actionAdapter);
+        action.setSelection(element.action.ordinal());
+        if (isButton) {
+            fields.addView(actionLabel);
+            fields.addView(action);
+        }
+        android.widget.EditText argument = screenField(fields, "Message or route (e.g. /settings)", element.actionArgument);
+        if (!isButton) {
+            fields.getChildAt(fields.getChildCount() - 2).setVisibility(android.view.View.GONE);
+            argument.setVisibility(android.view.View.GONE);
+        }
         android.widget.ScrollView scroll = new android.widget.ScrollView(this);
         scroll.addView(fields);
         androidx.appcompat.app.AlertDialog dialog = new MaterialAlertDialogBuilder(this)
@@ -715,11 +733,16 @@ public class AndroidStudioImportActivity extends AppCompatActivity {
             int fontSize;
             try { fontSize = Integer.parseInt(size.getText().toString().trim()); }
             catch (NumberFormatException e) { size.setError("Enter a number."); return; }
+            FlutterWorkspace.ButtonAction selectedAction = isButton
+                    ? FlutterWorkspace.ButtonAction.values()[action.getSelectedItemPosition()] : FlutterWorkspace.ButtonAction.CALLBACK;
+            String actionArgument = selectedAction == FlutterWorkspace.ButtonAction.MESSAGE || selectedAction == FlutterWorkspace.ButtonAction.NAVIGATE
+                    ? argument.getText().toString().trim() : "";
             FlutterWorkspace.ScreenElement updated = new FlutterWorkspace.ScreenElement(element.kind,
                     label.getText().toString(), color.getText().toString(), fontSize,
-                    FlutterWorkspace.ElementAlignment.values()[align.getSelectedItemPosition()]);
+                    FlutterWorkspace.ElementAlignment.values()[align.getSelectedItemPosition()], selectedAction, actionArgument);
             try {
-                FlutterWorkspace.composeScreenSource("PropertiesPreviewScreen", "", java.util.Collections.singletonList(updated));
+                FlutterWorkspace.designSource(new FlutterWorkspace.ScreenDesign("PropertiesPreviewScreen", "", "", 16, 12,
+                        java.util.Collections.singletonList(updated), true));
             } catch (java.io.IOException e) {
                 android.widget.Toast.makeText(this, e.getMessage(), android.widget.Toast.LENGTH_LONG).show();
                 return;
@@ -747,7 +770,7 @@ public class AndroidStudioImportActivity extends AppCompatActivity {
             row.setGravity(android.view.Gravity.CENTER_VERTICAL);
             android.widget.TextView label = new android.widget.TextView(this);
             label.setText(widgetLabel(element.kind) + (element.label.isEmpty() ? "" : ": " + element.label)
-                    + (element.isStyled() ? " · Styled" : ""));
+                    + (element.isStyled() ? " · Styled" : "") + (element.hasAction() ? " · " + element.action.name() : ""));
             if (element.kind == FlutterWorkspace.WidgetKind.GROUP_END) depth = Math.max(0, depth - 1);
             label.setPadding((int) (Math.min(depth, 4) * 10 * getResources().getDisplayMetrics().density), 0, 0, 0);
             if (element.kind == FlutterWorkspace.WidgetKind.ROW_START || element.kind == FlutterWorkspace.WidgetKind.COLUMN_START) depth++;
