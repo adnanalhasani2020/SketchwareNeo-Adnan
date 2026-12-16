@@ -1,0 +1,152 @@
+package mod.sketchlibx.flutter;
+
+import java.io.*;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
+import java.util.*;
+import java.util.regex.Pattern;
+import java.util.zip.*;
+
+/** Flutter projects are preserved as ZIP workspaces, never translated to Android blocks. */
+public final class FlutterWorkspace {
+    private static final long MAX_BYTES = 1024L * 1024 * 1024;
+    private static final int MAX_ENTRIES = 50000;
+    private static final int MAX_TEXT = 1024 * 1024;
+    private static final Pattern FLUTTER = Pattern.compile("(?m)^\\s*sdk\\s*:\\s*['\"]?flutter['\"]?\\s*(?:#.*)?$");
+    public static final class Report {
+        public final String root;
+        public final List<String> dartFiles;
+        Report(String root, List<String> files) {
+            this.root = root;
+            this.dartFiles = Collections.unmodifiableList(new ArrayList<>(files));
+        }
+    }
+    private FlutterWorkspace() {}
+    /** Null means no Flutter package detected; ambiguous roots are rejected. */
+    public static Report inspect(File archive) throws IOException {
+        if (archive.length() > MAX_BYTES) throw new IOException("Archive exceeds 1 GB.");
+        try (ZipFile zip = new ZipFile(archive)) {
+            Set<String> names = new HashSet<>();
+            List<String> roots = new ArrayList<>(), darts = new ArrayList<>();
+            long bytes = 0;
+            Enumeration<? extends ZipEntry> entries = zip.entries();
+            int count = 0;
+            while (entries.hasMoreElements()) {
+                ZipEntry e = entries.nextElement();
+                if (++count > MAX_ENTRIES) throw new IOException("Too many archive entries.");
+                String name = e.getName();
+                validateName(name);
+                if (!names.add(name)) throw new IOException("Duplicate ZIP entry: " + name);
+                if (e.isDirectory()) continue;
+                long size = e.getSize();
+                if (size < 0 || size > MAX_BYTES - bytes) throw new IOException("Archive expands beyond 1 GB.");
+                bytes += size;
+                if (name.equals("pubspec.yaml") || name.endsWith("/pubspec.yaml")) {
+                    if (size <= MAX_TEXT && FLUTTER.matcher(readText(zip, e)).find())
+                        roots.add(name.substring(0, name.length() - "pubspec.yaml".length()));
+                }
+                if (name.endsWith(".dart")) darts.add(name);
+            }
+            if (roots.isEmpty()) return null;
+            // Prefer the outermost Flutter package; refuse unrelated packages in a monorepo.
+            roots.sort(Comparator.comparingInt(String::length));
+            String root = roots.get(0);
+            for (String candidate : roots)
+                if (!candidate.startsWith(root)) throw new IOException("Multiple Flutter roots; select one package.");
+            List<String> sources = new ArrayList<>();
+            boolean hasLib = false;
+            for (String name : darts) if (name.startsWith(root)) {
+                sources.add(name);
+                if (name.startsWith(root + "lib/")) hasLib = true;
+            }
+            if (!hasLib) throw new IOException("Flutter package has no Dart source in lib/.");
+            Collections.sort(sources);
+            return new Report(root, sources);
+        }
+    }
+    private static void validateName(String name) throws IOException {
+        if (name.isEmpty() || name.startsWith("/") || name.indexOf('\\') >= 0 || name.indexOf('\0') >= 0
+                || name.matches("^[A-Za-z]:.*")) throw new IOException("Unsafe archive path.");
+        String[] parts = name.split("/", -1);
+        for (int i = 0; i < parts.length; i++)
+            if (".".equals(parts[i]) || "..".equals(parts[i]) || (parts[i].isEmpty() && i < parts.length - 1))
+                throw new IOException("Unsafe archive path: " + name);
+    }
+    /** Preserve source archive byte-for-byte; commit only a verified copy. */
+    public static File importArchive(File source, File workspaceDir) throws IOException {
+        if (inspect(source) == null) throw new IOException("Not a Flutter project.");
+        if (!workspaceDir.isDirectory() && !workspaceDir.mkdirs()) throw new IOException("Cannot create workspace.");
+        File temp = File.createTempFile("import-", ".tmp", workspaceDir);
+        try {
+            Files.copy(source.toPath(), temp.toPath(), StandardCopyOption.REPLACE_EXISTING);
+            if (inspect(temp) == null) throw new IOException("Invalid workspace copy.");
+            File dest = new File(workspaceDir, UUID.randomUUID() + ".zip");
+            Files.move(temp.toPath(), dest.toPath());
+            return dest;
+        } finally { Files.deleteIfExists(temp.toPath()); }
+    }
+    public static List<File> list(File workspaceDir) {
+        File[] files = workspaceDir.listFiles(f -> f.isFile() && f.getName().endsWith(".zip"));
+        if (files == null) return Collections.emptyList();
+        Arrays.sort(files, Comparator.comparingLong(File::lastModified).reversed());
+        return Arrays.asList(files);
+    }
+    public static String readDart(File archive, String path) throws IOException {
+        if (!path.endsWith(".dart")) throw new IOException("Only Dart source is editable.");
+        Report report = inspect(archive);
+        if (report == null || !report.dartFiles.contains(path)) throw new IOException("Unknown source.");
+        try (ZipFile zip = new ZipFile(archive)) { return readText(zip, zip.getEntry(path)); }
+    }
+    private static String readText(ZipFile zip, ZipEntry entry) throws IOException {
+        if (entry == null || entry.getSize() > MAX_TEXT) throw new IOException("Text file exceeds 1 MB.");
+        try (InputStream in = zip.getInputStream(entry); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            byte[] buffer = new byte[8192]; int n;
+            while ((n = in.read(buffer)) != -1) {
+                if (out.size() + n > MAX_TEXT) throw new IOException("Text file exceeds 1 MB.");
+                out.write(buffer, 0, n);
+            }
+            return new String(out.toByteArray(), StandardCharsets.UTF_8);
+        }
+    }
+    /** Rewrite in a sibling temporary ZIP; the previous archive stays until replacement. */
+    public static void writeDart(File archive, String path, String text) throws IOException {
+        byte[] replacement = text.getBytes(StandardCharsets.UTF_8);
+        if (replacement.length > MAX_TEXT) throw new IOException("Text file exceeds 1 MB.");
+        Report report = inspect(archive);
+        if (report == null || !report.dartFiles.contains(path)) throw new IOException("Unknown Dart source.");
+        File temp = File.createTempFile("edit-", ".tmp", archive.getParentFile());
+        try {
+            long total = 0;
+            try (ZipFile zip = new ZipFile(archive);
+                 ZipOutputStream out = new ZipOutputStream(new BufferedOutputStream(new FileOutputStream(temp)))) {
+                Enumeration<? extends ZipEntry> entries = zip.entries();
+                byte[] buffer = new byte[16384];
+                while (entries.hasMoreElements()) {
+                    ZipEntry e = entries.nextElement();
+                    ZipEntry copy = new ZipEntry(e.getName());
+                    if (e.getTime() >= 0) copy.setTime(e.getTime());
+                    out.putNextEntry(copy);
+                    if (e.getName().equals(path)) {
+                        total += replacement.length;
+                        if (total > MAX_BYTES) throw new IOException("Workspace too large.");
+                        out.write(replacement);
+                    } else if (!e.isDirectory()) {
+                        try (InputStream in = zip.getInputStream(e)) {
+                            int n;
+                            while ((n = in.read(buffer)) != -1) {
+                                total += n;
+                                if (total > MAX_BYTES) throw new IOException("Workspace too large.");
+                                out.write(buffer, 0, n);
+                            }
+                        }
+                    }
+                    out.closeEntry();
+                }
+            }
+            if (inspect(temp) == null) throw new IOException("Edited workspace invalid.");
+            // Same directory; fail rather than risk a non-atomic replacement.
+            Files.move(temp.toPath(), archive.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        } finally { Files.deleteIfExists(temp.toPath()); }
+    }
+}
