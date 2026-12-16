@@ -495,10 +495,11 @@ public class AndroidStudioImportActivity extends AppCompatActivity {
                 setWorking(false);
                 if (binding == null || isFinishing() || isDestroyed()) return;
                 new MaterialAlertDialogBuilder(this).setTitle(info.packageName)
-                        .setItems(new String[]{"Edit Dart source", "Create Dart file", "Edit pubspec.yaml (packages/assets)", "Export Flutter ZIP"}, (d, choice) -> {
+                        .setItems(new String[]{"Edit Dart source", "Create Dart file", "Edit pubspec.yaml (packages/assets)", "Prepare GitHub APK build", "Export Flutter ZIP"}, (d, choice) -> {
                             if (choice == 0) selectDartFile(archive);
                             else if (choice == 1) createDartFile(archive);
                             else if (choice == 2) editDartFile(archive, null);
+                            else if (choice == 3) prepareGitHubBuild(archive);
                             else {
                                 pendingFlutterExport = archive;
                                 flutterExportPicker.launch(info.packageName + ".zip");
@@ -521,6 +522,22 @@ public class AndroidStudioImportActivity extends AppCompatActivity {
                         .setNegativeButton("Close", null).show();
             });
         });
+    }
+
+    private void prepareGitHubBuild(File archive) {
+        new MaterialAlertDialogBuilder(this).setTitle("GitHub APK build")
+                .setMessage("Add a manual GitHub Actions workflow to this project? It will not upload or execute code. Export the ZIP, place the Flutter project folder contents at the root of your GitHub repository, then run the workflow from Actions. Only build projects you trust; GitHub usage limits may apply.")
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Add workflow", (d, w) -> runWorking("Preparing GitHub build…", () -> {
+                    FlutterWorkspace.addGitHubBuildWorkflow(archive);
+                    main.post(() -> {
+                        setWorking(false);
+                        if (binding == null || isFinishing() || isDestroyed()) return;
+                        new MaterialAlertDialogBuilder(this).setTitle("Build workflow added")
+                                .setMessage("Export the project ZIP and upload its contents (including .github) to your GitHub repository root. In Actions, choose Sketchware Flutter debug APK and Run workflow. Download flutter-debug-apk from the successful run. This is a debug APK; no signing keys are needed.")
+                                .setPositiveButton("OK", null).show();
+                    });
+                })).show();
     }
 
     private void createDartFile(File archive) {
