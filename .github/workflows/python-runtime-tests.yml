@@ -21,16 +21,26 @@ jobs:
           persist-credentials: false
       - name: Check Python syntax
         run: python3 -m py_compile tools/python-runtime/main.py
-      - name: Build Python Android APK
-        uses: ArtemSBulgakov/buildozer-action@v1
-        id: buildozer
+      - uses: actions/setup-java@v4
         with:
-          workdir: tools/python-runtime
-          buildozer_version: stable
-          command: buildozer android debug
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install Android build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y git zip unzip autoconf automake libtool pkg-config zlib1g-dev libncurses-dev cmake libffi-dev libssl-dev
+          python -m pip install "buildozer==1.5.0" "Cython==0.29.36" virtualenv setuptools
+      - name: Build Python Android APK
+        working-directory: tools/python-runtime
+        env:
+          APP_ANDROID_ACCEPT_SDK_LICENSE: 'True'
+        run: buildozer android debug
       - uses: actions/upload-artifact@v4
         with:
           name: sketchware-python-fixture-debug
-          path: ${{ steps.buildozer.outputs.filename }}
+          path: tools/python-runtime/bin/*.apk
           if-no-files-found: error
           retention-days: 7
