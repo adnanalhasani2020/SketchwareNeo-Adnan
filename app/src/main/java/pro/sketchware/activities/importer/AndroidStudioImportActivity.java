@@ -47,6 +47,7 @@ import java.util.zip.ZipOutputStream;
 
 import mod.sketchlibx.importer.ASProjectImporter;
 import mod.sketchlibx.project.git.GitSourceWorkspace;
+import mod.sketchlibx.project.git.GitHubBuildClient;
 import mod.sketchlibx.flutter.FlutterWorkspace;
 import mod.sketchlibx.flutter.PubspecPackages;
 import mod.sketchlibx.flutter.FlutterDesignPreview;
@@ -71,6 +72,7 @@ public class AndroidStudioImportActivity extends AppCompatActivity {
     private boolean working;
     private FlutterWorkspace.Report flutterReport;
     private File pendingFlutterExport;
+    private File pendingBuildDownload;
     private CharSequence nativeImportLabel;
 
     private ActivityAndroidStudioImportBinding binding;
@@ -104,6 +106,29 @@ public class AndroidStudioImportActivity extends AppCompatActivity {
                     });
                 });
             });
+
+    private final ActivityResultLauncher<String> buildArtifactPicker = registerForActivityResult(
+            new ActivityResultContracts.CreateDocument("application/zip"), this::exportBuildDownload);
+    private final ActivityResultLauncher<String> buildApkPicker = registerForActivityResult(
+            new ActivityResultContracts.CreateDocument("application/vnd.android.package-archive"), this::exportBuildDownload);
+
+    private void exportBuildDownload(Uri uri) {
+        File file = pendingBuildDownload;
+        pendingBuildDownload = null;
+        if (file == null) return;
+        if (uri == null) { file.delete(); return; }
+        runWorking("Saving build output…", () -> {
+            try (InputStream in = new FileInputStream(file);
+                 OutputStream out = getContentResolver().openOutputStream(uri, "wt")) {
+                if (out == null) throw new java.io.IOException("Cannot open destination.");
+                copyStream(in, out, MAX_TREE_BYTES);
+            } finally { file.delete(); }
+            main.post(() -> {
+                setWorking(false);
+                if (binding != null && !isFinishing() && !isDestroyed()) toast("Build file saved.");
+            });
+        });
+    }
 
     @Override
     public void onCreate(@Nullable Bundle state) {
@@ -533,12 +558,13 @@ public class AndroidStudioImportActivity extends AppCompatActivity {
                                 .setTitle("Git project actions")
                                 .setItems(new String[]{"Edit tracked source", "Pull updates (fast-forward only)",
                                         "Commit local changes", "Push commits", "Prepare Flutter APK build",
-                                        "Prepare Python Android APK build", "Open GitHub Actions"}, (dd, choice) -> {
+                                        "Prepare Python Android APK build", "Start or monitor GitHub build", "Open GitHub Actions"}, (dd, choice) -> {
                                     if (choice == 0) chooseGitSourceFile(repo);
                                     else if (choice == 1) syncGitSource(repo, false, status);
                                     else if (choice == 2) commitGitSource(repo, status);
                                     else if (choice == 3) syncGitSource(repo, true, status);
                                     else if (choice == 4 || choice == 5) prepareGitSourceBuild(repo, choice == 5);
+                                    else if (choice == 6) chooseGitBuildLanguage(repo);
                                     else {
                                         String address = status.split("\n", 2)[0];
                                         if (address.endsWith(".git")) address = address.substring(0, address.length() - 4);
@@ -548,6 +574,138 @@ public class AndroidStudioImportActivity extends AppCompatActivity {
                                 }).setNegativeButton("Close", null).show())
                         .setNegativeButton("Close", null).show();
             });
+        });
+    }
+
+    private void chooseGitBuildLanguage(File repo) {
+        new MaterialAlertDialogBuilder(this).setTitle("GitHub build")
+                .setItems(new String[]{"Flutter Android", "Python Android (Buildozer)"}, (d, i) -> gitBuildOptions(repo, i == 1))
+                .setNegativeButton("Close", null).show();
+    }
+
+    private void gitBuildOptions(File repo, boolean python) {
+        android.widget.LinearLayout fields = gitFields();
+        android.widget.EditText token = gitTokenField(fields);
+        android.widget.EditText entry = screenField(fields, "Flutter entry point", "lib/main.dart");
+        android.widget.EditText version = screenField(fields, "Flutter SDK version (blank = stable)", "");
+        if (python) {
+            for (int i = 2; i < fields.getChildCount(); i++) fields.getChildAt(i).setVisibility(View.GONE);
+        }
+        new MaterialAlertDialogBuilder(this).setTitle(python ? "Python GitHub build" : "Flutter GitHub build")
+                .setMessage("Start requires a GitHub token with Actions write access and a pushed workflow registered on the default branch. Builds may use GitHub minutes. View runs requires repository read access. Tokens are not saved.")
+                .setView(fields).setNegativeButton("Cancel", null)
+                .setNeutralButton("View runs", (d, w) -> {
+                    String secret = token.getText().toString().trim();
+                    token.setText("");
+                    loadGitBuildRuns(repo, python, secret);
+                }).setPositiveButton("Start build", (d, w) -> {
+                    String secret = token.getText().toString().trim();
+                    String target = entry.getText().toString().trim(), sdk = version.getText().toString().trim();
+                    token.setText("");
+                    runWorking("Requesting GitHub build…", () -> {
+                        GitSourceWorkspace.BuildRef ref = GitSourceWorkspace.buildRef(repo, true);
+                        GitHubBuildClient client = new GitHubBuildClient(ref.repository, secret);
+                        client.dispatch(python, ref.branch, ref.sha, target, sdk);
+                        main.post(() -> {
+                            setWorking(false);
+                            if (binding == null || isFinishing() || isDestroyed()) return;
+                            new MaterialAlertDialogBuilder(this).setTitle("Build requested")
+                                    .setMessage("GitHub accepted the dispatch for " + ref.branch + ". A run can take time to appear. No APK is available until the build succeeds.")
+                                    .setPositiveButton("View runs", (dd, ww) -> loadGitBuildRuns(repo, python, secret))
+                                    .setNegativeButton("Close", null).show();
+                        });
+                    });
+                }).show();
+    }
+
+    private void loadGitBuildRuns(File repo, boolean python, String token) {
+        runWorking("Reading GitHub build runs…", () -> {
+            GitSourceWorkspace.BuildRef ref = GitSourceWorkspace.buildRef(repo, false);
+            GitHubBuildClient client = new GitHubBuildClient(ref.repository, token);
+            java.util.List<GitHubBuildClient.Run> runs = client.runs(python, ref.branch);
+            String[] labels = new String[runs.size()];
+            for (int i = 0; i < labels.length; i++) labels[i] = runs.get(i).label();
+            main.post(() -> {
+                setWorking(false);
+                if (binding == null || isFinishing() || isDestroyed()) return;
+                MaterialAlertDialogBuilder builder = new MaterialAlertDialogBuilder(this)
+                        .setTitle("Build runs — " + ref.branch)
+                        .setNeutralButton("Refresh", (d, w) -> loadGitBuildRuns(repo, python, token))
+                        .setNegativeButton("Close", null);
+                if (runs.isEmpty()) builder.setMessage("No runs returned for this branch and workflow.");
+                else builder.setItems(labels, (d, i) -> showGitBuildRun(repo, python, token, ref, runs.get(i)));
+                builder.show();
+            });
+        });
+    }
+
+    private void showGitBuildRun(File repo, boolean python, String token,
+                                 GitSourceWorkspace.BuildRef ref, GitHubBuildClient.Run run) {
+        MaterialAlertDialogBuilder builder = new MaterialAlertDialogBuilder(this)
+                .setTitle("Build #" + run.id).setMessage(run.label())
+                .setNeutralButton("Open logs in browser", (d, w) -> {
+                    String address = ref.repository;
+                    if (address.endsWith(".git")) address = address.substring(0, address.length() - 4);
+                    try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(address + "/actions/runs/" + run.id))); }
+                    catch (android.content.ActivityNotFoundException e) { toast("No browser available."); }
+                }).setNegativeButton("Close", null);
+        if ("success".equals(run.conclusion)) builder.setPositiveButton("Build files", (d, w) ->
+                loadGitBuildArtifacts(ref, run, token));
+        else builder.setPositiveButton("Refresh", (d, w) -> loadGitBuildRuns(repo, python, token));
+        builder.show();
+    }
+
+    private void loadGitBuildArtifacts(GitSourceWorkspace.BuildRef ref, GitHubBuildClient.Run run, String token) {
+        runWorking("Reading build artifacts…", () -> {
+            GitHubBuildClient client = new GitHubBuildClient(ref.repository, token);
+            java.util.List<GitHubBuildClient.Artifact> artifacts = client.artifacts(run.id);
+            String[] labels = new String[artifacts.size()];
+            for (int i = 0; i < labels.length; i++) labels[i] = artifacts.get(i).label();
+            main.post(() -> {
+                setWorking(false);
+                if (binding == null || isFinishing() || isDestroyed()) return;
+                if (artifacts.isEmpty()) { toast("No available artifacts up to 1 GB."); return; }
+                new MaterialAlertDialogBuilder(this).setTitle("Build artifacts")
+                        .setItems(labels, (d, i) -> chooseBuildDownload(client, artifacts.get(i)))
+                        .setNegativeButton("Close", null).show();
+            });
+        });
+    }
+
+    private void chooseBuildDownload(GitHubBuildClient client, GitHubBuildClient.Artifact artifact) {
+        new MaterialAlertDialogBuilder(this).setTitle(artifact.label())
+                .setMessage("Download from GitHub to a temporary private file, then choose where to save it. APK export requires exactly one APK. Only install apps you trust.")
+                .setNeutralButton("Save ZIP", (d, w) -> downloadGitBuild(client, artifact, false))
+                .setPositiveButton("Save APK", (d, w) -> downloadGitBuild(client, artifact, true))
+                .setNegativeButton("Cancel", null).show();
+    }
+
+    private void downloadGitBuild(GitHubBuildClient client, GitHubBuildClient.Artifact artifact, boolean apk) {
+        runWorking("Downloading GitHub artifact…", () -> {
+            File zip = File.createTempFile("build-", ".zip", getCacheDir());
+            File output = zip;
+            boolean handedOff = false;
+            try {
+                client.download(artifact, zip);
+                if (apk) {
+                    output = File.createTempFile("build-", ".apk", getCacheDir());
+                    GitHubBuildClient.extractSingleApk(zip, output);
+                    zip.delete();
+                }
+                File downloaded = output;
+                main.post(() -> {
+                    setWorking(false);
+                    if (binding == null || isFinishing() || isDestroyed()) { downloaded.delete(); return; }
+                    if (pendingBuildDownload != null) pendingBuildDownload.delete();
+                    pendingBuildDownload = downloaded;
+                    String name = "github-build-" + artifact.id + (apk ? ".apk" : ".zip");
+                    if (apk) buildApkPicker.launch(name);
+                    else buildArtifactPicker.launch(name);
+                });
+                handedOff = true;
+            } finally {
+                if (!handedOff) { zip.delete(); output.delete(); }
+            }
         });
     }
 
@@ -1741,6 +1899,7 @@ public class AndroidStudioImportActivity extends AppCompatActivity {
         cancelled.set(true);
         io.shutdownNow();
         if (!working && sourceZip != null) deleteRecursively(sourceZip);
+        if (pendingBuildDownload != null) pendingBuildDownload.delete();
         binding = null;
         super.onDestroy();
     }
