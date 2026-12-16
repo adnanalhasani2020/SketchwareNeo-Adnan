@@ -46,6 +46,7 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
 import mod.sketchlibx.importer.ASProjectImporter;
+import mod.sketchlibx.project.git.GitSourceWorkspace;
 import mod.sketchlibx.flutter.FlutterWorkspace;
 import mod.sketchlibx.flutter.PubspecPackages;
 import mod.sketchlibx.flutter.FlutterDesignPreview;
@@ -117,6 +118,10 @@ public class AndroidStudioImportActivity extends AppCompatActivity {
         nativeImportLabel = binding.importButton.getText();
         binding.toolbar.getMenu().add("Flutter workspaces").setOnMenuItemClickListener(item -> {
             if (!working) showFlutterWorkspaces();
+            return true;
+        });
+        binding.toolbar.getMenu().add("GitHub source workspaces").setOnMenuItemClickListener(item -> {
+            if (!working) showGitSourceWorkspaces();
             return true;
         });
         binding.toolbar.setNavigationOnClickListener(v -> {
@@ -456,6 +461,190 @@ public class AndroidStudioImportActivity extends AppCompatActivity {
                         .show();
             }
         }).execute();
+    }
+
+    private File gitSourceDir() { return new File(getFilesDir(), "git_source_workspaces"); }
+
+    private void showGitSourceWorkspaces() {
+        runWorking("Reading Git workspaces…", () -> {
+            List<File> repos = GitSourceWorkspace.list(gitSourceDir());
+            String[] labels = new String[repos.size() + 1];
+            labels[0] = "+ Clone GitHub repository";
+            for (int i = 0; i < repos.size(); i++) {
+                try { labels[i + 1] = GitSourceWorkspace.describe(repos.get(i)); }
+                catch (Exception e) { labels[i + 1] = "Unavailable workspace: " + repos.get(i).getName(); }
+            }
+            main.post(() -> {
+                setWorking(false);
+                if (binding == null || isFinishing() || isDestroyed()) return;
+                new MaterialAlertDialogBuilder(this).setTitle("GitHub source workspaces")
+                        .setItems(labels, (d, index) -> {
+                            if (index == 0) cloneGitSource();
+                            else openGitSource(repos.get(index - 1));
+                        }).setNegativeButton("Close", null).show();
+            });
+        });
+    }
+
+    private android.widget.LinearLayout gitFields() {
+        android.widget.LinearLayout fields = new android.widget.LinearLayout(this);
+        fields.setOrientation(android.widget.LinearLayout.VERTICAL);
+        int pad = (int) (16 * getResources().getDisplayMetrics().density);
+        fields.setPadding(pad, 0, pad, 0);
+        return fields;
+    }
+
+    private android.widget.EditText gitTokenField(android.widget.LinearLayout fields) {
+        android.widget.EditText token = screenField(fields, "GitHub token (private repository or push)", "");
+        token.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        token.setSaveEnabled(false);
+        return token;
+    }
+
+    private void cloneGitSource() {
+        android.widget.LinearLayout fields = gitFields();
+        android.widget.EditText url = screenField(fields, "HTTPS GitHub repository URL", "");
+        android.widget.EditText branch = screenField(fields, "Branch (blank = default)", "");
+        android.widget.EditText token = gitTokenField(fields);
+        new MaterialAlertDialogBuilder(this).setTitle("Clone source repository")
+                .setMessage("Keep a persistent checkout with Git history. A full clone can require substantial storage and data. Tokens are not saved.")
+                .setView(fields).setNegativeButton("Cancel", null).setPositiveButton("Clone", (d, w) -> {
+                    String address = url.getText().toString().trim(), selected = branch.getText().toString().trim();
+                    String secret = token.getText().toString().trim();
+                    token.setText("");
+                    runWorking("Cloning GitHub source…", () -> {
+                        File repo = GitSourceWorkspace.clone(gitSourceDir(), address, selected, secret);
+                        main.post(() -> {
+                            setWorking(false);
+                            if (binding != null && !isFinishing() && !isDestroyed()) openGitSource(repo);
+                        });
+                    });
+                }).show();
+    }
+
+    private void openGitSource(File repo) {
+        runWorking("Reading Git status…", () -> {
+            String status = GitSourceWorkspace.describe(repo);
+            main.post(() -> {
+                setWorking(false);
+                if (binding == null || isFinishing() || isDestroyed()) return;
+                new MaterialAlertDialogBuilder(this).setTitle("Git source project").setMessage(status)
+                        .setPositiveButton("Actions", (d, w) -> new MaterialAlertDialogBuilder(this)
+                                .setTitle("Git project actions")
+                                .setItems(new String[]{"Edit tracked source", "Pull updates (fast-forward only)",
+                                        "Commit local changes", "Push commits", "Prepare Flutter APK build",
+                                        "Prepare Python Android APK build", "Open GitHub Actions"}, (dd, choice) -> {
+                                    if (choice == 0) chooseGitSourceFile(repo);
+                                    else if (choice == 1) syncGitSource(repo, false, status);
+                                    else if (choice == 2) commitGitSource(repo, status);
+                                    else if (choice == 3) syncGitSource(repo, true, status);
+                                    else if (choice == 4 || choice == 5) prepareGitSourceBuild(repo, choice == 5);
+                                    else {
+                                        String address = status.split("\n", 2)[0];
+                                        if (address.endsWith(".git")) address = address.substring(0, address.length() - 4);
+                                        try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(address + "/actions"))); }
+                                        catch (android.content.ActivityNotFoundException e) { toast("No browser available."); }
+                                    }
+                                }).setNegativeButton("Close", null).show())
+                        .setNegativeButton("Close", null).show();
+            });
+        });
+    }
+
+    private void syncGitSource(File repo, boolean push, String status) {
+        android.widget.LinearLayout fields = gitFields();
+        android.widget.EditText token = gitTokenField(fields);
+        new MaterialAlertDialogBuilder(this).setTitle(push ? "Push commits to GitHub?" : "Pull from GitHub?")
+                .setMessage(status + (push ? "\n\nPush this branch without force. Review commits before pushing." :
+                        "\n\nOnly a clean working tree can be fast-forwarded. Diverged history is not overwritten."))
+                .setView(fields).setNegativeButton("Cancel", null).setPositiveButton(push ? "Push" : "Pull", (d, w) -> {
+                    String secret = token.getText().toString().trim();
+                    token.setText("");
+                    runWorking(push ? "Pushing commits…" : "Pulling updates…", () -> {
+                        if (push) GitSourceWorkspace.push(repo, secret);
+                        else GitSourceWorkspace.pull(repo, secret);
+                        main.post(() -> {
+                            setWorking(false);
+                            if (binding != null && !isFinishing() && !isDestroyed()) openGitSource(repo);
+                        });
+                    });
+                }).show();
+    }
+
+    private void commitGitSource(File repo, String status) {
+        android.widget.LinearLayout fields = gitFields();
+        android.widget.EditText message = screenField(fields, "Commit message", "");
+        android.widget.EditText author = screenField(fields, "Author name", "");
+        android.widget.EditText email = screenField(fields, "Author email", "");
+        new MaterialAlertDialogBuilder(this).setTitle("Commit local changes")
+                .setMessage(status + "\n\nCommit all tracked changes and explicitly staged build templates. No upload yet.")
+                .setView(fields).setNegativeButton("Cancel", null).setPositiveButton("Commit", (d, w) -> {
+                    String m = message.getText().toString(), a = author.getText().toString(), e = email.getText().toString();
+                    runWorking("Committing changes…", () -> {
+                        GitSourceWorkspace.commit(repo, m, a, e);
+                        main.post(() -> {
+                            setWorking(false);
+                            if (binding != null && !isFinishing() && !isDestroyed()) openGitSource(repo);
+                        });
+                    });
+                }).show();
+    }
+
+    private void chooseGitSourceFile(File repo) {
+        runWorking("Listing tracked source files…", () -> {
+            String[] paths = GitSourceWorkspace.sourceFiles(repo).toArray(new String[0]);
+            main.post(() -> {
+                setWorking(false);
+                if (binding == null || isFinishing() || isDestroyed()) return;
+                if (paths.length == 0) { toast("No supported tracked text files."); return; }
+                new MaterialAlertDialogBuilder(this).setTitle("Choose source file")
+                        .setItems(paths, (d, index) -> editGitSourceFile(repo, paths[index]))
+                        .setNegativeButton("Close", null).show();
+            });
+        });
+    }
+
+    private void editGitSourceFile(File repo, String path) {
+        runWorking("Reading source…", () -> {
+            String original = GitSourceWorkspace.read(repo, path);
+            main.post(() -> {
+                setWorking(false);
+                if (binding == null || isFinishing() || isDestroyed()) return;
+                android.widget.EditText editor = new android.widget.EditText(this);
+                editor.setTypeface(android.graphics.Typeface.MONOSPACE);
+                editor.setText(original);
+                editor.setGravity(android.view.Gravity.TOP | android.view.Gravity.START);
+                editor.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                        | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+                editor.setMinLines(12);
+                editor.setMaxLines(22);
+                new MaterialAlertDialogBuilder(this).setTitle(path).setView(editor)
+                        .setNegativeButton("Cancel", null).setPositiveButton("Save locally", (d, w) -> {
+                            String updated = editor.getText().toString();
+                            runWorking("Saving source…", () -> {
+                                GitSourceWorkspace.save(repo, path, original, updated);
+                                main.post(() -> {
+                                    setWorking(false);
+                                    if (binding != null && !isFinishing() && !isDestroyed()) openGitSource(repo);
+                                });
+                            });
+                        }).show();
+            });
+        });
+    }
+
+    private void prepareGitSourceBuild(File repo, boolean python) {
+        new MaterialAlertDialogBuilder(this).setTitle(python ? "Python Android APK" : "Flutter Android APK")
+                .setMessage((python ? "Requires a Buildozer-compatible Python app with main.py and buildozer.spec." :
+                        "Requires an Android Flutter app with pubspec.yaml and Android Gradle files.")
+                        + "\n\nAdd and stage a manual GitHub Actions workflow. Commit and push separately, then run it from GitHub Actions. Only build trusted projects; runner limits apply.")
+                .setNegativeButton("Cancel", null).setPositiveButton("Prepare", (d, w) -> runWorking("Preparing build workflow…", () -> {
+                    GitSourceWorkspace.prepareBuild(repo, python);
+                    main.post(() -> {
+                        setWorking(false);
+                        if (binding != null && !isFinishing() && !isDestroyed()) openGitSource(repo);
+                    });
+                })).show();
     }
 
     private File flutterWorkspaceDir() {
