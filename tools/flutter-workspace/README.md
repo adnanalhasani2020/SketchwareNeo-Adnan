@@ -42,6 +42,9 @@ Choose **Generate app navigation**, assign distinct named routes to unchanged co
 ## Dart logic composer
 Choose **Compose Dart logic** to create a new standalone numeric Dart function. Add, edit, reorder or delete Parameter, Variable, Set, Add, Subtract, Multiply, If greater, If equal, Else, Repeat and End blocks. Parameters must come first; variable declarations are restricted to the outer function. Operands are numeric literals or declared variables. Repeats and nesting are bounded. Enter a return variable or number and generate a new Dart file under lib/. The generated function can be imported and called from a Flutter callback manually. This is an ordered numeric block editor, not a general Dart parser, visual event-binding system or round-trip editor for arbitrary Dart source.
 
+## Editable logic and extended arithmetic
+New logic files contain versioned block metadata in a Dart comment. Choose **Reopen Dart logic** to edit and regenerate an unchanged saved logic file; stale or manually edited Dart is rejected rather than overwritten. Files generated before metadata support remain source-only. The block set now includes Divide, Remainder, If less, If not equal, If at least and If at most. Literal zero divisors are rejected, and variable divisors have a generated runtime zero check. Function inputs, variables and return values are still numeric. The saved block representation travels with the Dart file when exported.
+
 ## Not implemented
 - Flutter/Dart SDK installation, pub get, analyzer/LSP, run, hot reload or local APK/AAB/Web build.
 - Drag-and-drop Flutter widget editor, reverse conversion of arbitrary Dart to blocks, project creation from templates, removing or renaming source files, full YAML validation and automatic dependency resolution.
