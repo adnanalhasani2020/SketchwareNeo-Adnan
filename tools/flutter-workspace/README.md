@@ -6,15 +6,21 @@ Flutter projects use a separate archive workspace; the Android/Java blocks impor
 1. Open the Android Studio import screen and select a ZIP, folder or Git repository.
 2. A standard Flutter pubspec containing `sdk: flutter` and Dart sources under `lib/` is detected.
 3. Import Flutter workspace. It is saved in the app-private files directory.
-4. Use the toolbar menu **Flutter workspaces** to open saved projects, edit an existing Dart file, create a new Dart file under lib/, edit pubspec.yaml (dependencies and assets manually), or export a ZIP named after the package through Android's document picker. The editor checks that the Flutter SDK declaration remains present; it does not validate all YAML or resolve packages.
+4. Use the toolbar menu **Flutter workspaces** to open saved projects, edit an existing Dart file, create a new Dart file under lib/, generate a Material screen from a class name/title/body/optional button, edit pubspec.yaml (dependencies and assets manually), or export a ZIP named after the package through Android's document picker. The editor checks that the Flutter SDK declaration remains present; it does not validate all YAML or resolve packages.
 
 A directly selected ZIP is copied byte-for-byte on import. Saving a Dart file recreates the ZIP (entry content for other files is retained, not necessarily archive metadata). Folder/Git imports use the existing preparation pipeline, which excludes build/cache directories and may not preserve all filesystem metadata. Projects in app-private storage are removed when the app is uninstalled; export backups first. No code is executed by the importer.
 
 Limits: 1 GB archive/uncompressed size, 50,000 entries, 1 MB editable text file. Unrelated Flutter package roots are rejected rather than guessed. This initial detector handles the usual multiline pubspec syntax, not every YAML syntax or monorepo structure.
 
+## GitHub build preparation
+Use **Prepare GitHub APK build** to add a manual GitHub Actions workflow to the Flutter package. Export the archive and upload the contents of the package folder (including .github) to the root of a repository you control. Run the workflow manually to attempt a debug APK build. No automatic upload, SDK execution on the phone, or signed release build is provided. Use trusted projects only.
+
+## Material screen generator
+**Create Material screen** writes a new independent StatelessWidget under lib/. It does not overwrite existing files or change main.dart/navigation. Import the generated Dart file and use the widget as a route or home screen yourself. The optional button takes an onPressed callback; without one it is disabled. The screen generator is a form, not a live Flutter preview or drag-and-drop editor.
+
 ## Not implemented
-- Flutter/Dart SDK installation, pub get, analyzer/LSP, run, hot reload or APK/AAB/Web build.
-- Visual Flutter widget editor, reverse conversion of arbitrary Dart to blocks, project creation from templates, removing or renaming source files, full YAML validation and automatic dependency resolution.
+- Flutter/Dart SDK installation, pub get, analyzer/LSP, run, hot reload or local APK/AAB/Web build.
+- Drag-and-drop Flutter widget editor, reverse conversion of arbitrary Dart to blocks, project creation from templates, removing or renaming source files, full YAML validation and automatic dependency resolution.
 - Full Android integration and device regression tests.
 
 ## JVM smoke test
