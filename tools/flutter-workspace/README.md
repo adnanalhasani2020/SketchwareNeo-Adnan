@@ -27,6 +27,9 @@ New composed screens include versioned design metadata in a Dart comment. Choose
 ## Widget properties
 Tap an item in the composer to edit its text, text color (#RRGGBB), font size (8–96, or 0 for theme default) and directional alignment (full width/start/center/end for text, buttons and cards). Text fields stay full width; dividers support line color; spacers have no text styling. Styled designs use v2 metadata, while unchanged v1 designs still reopen and can be upgraded without rewriting unrelated project files. Styles are generated into Dart; no live Flutter runtime is embedded.
 
+## Nested layouts and additional widgets
+Add Begin Row or Begin Column, then child widgets, then End group. The ordered editor indents nested items. Groups must be balanced, nonempty and at most eight levels deep. Row children use Expanded for bounded horizontal layouts. Material icons are selected from a supported list. Switch and checkbox tiles are generated as disabled visual placeholders until application state and callbacks are added manually. Layouts containing new widgets use v3 metadata; v1 and v2 remain supported. This is a structured list editor, not yet a drag-and-drop canvas.
+
 ## Not implemented
 - Flutter/Dart SDK installation, pub get, analyzer/LSP, run, hot reload or local APK/AAB/Web build.
 - Drag-and-drop Flutter widget editor, reverse conversion of arbitrary Dart to blocks, project creation from templates, removing or renaming source files, full YAML validation and automatic dependency resolution.
